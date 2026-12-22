@@ -142,7 +142,7 @@ export const PannableCanvas: React.FC<PannableCanvasProps> = ({
           ? 'flex flex-col flex-1 min-w-0 min-h-0 border rounded-[2px] overflow-hidden'
           : 'flex flex-col basis-[var(--canvas-basis,52%)] lg:basis-auto lg:flex-1 min-w-0 min-h-[120px] shrink-0 lg:shrink border rounded-[2px] overflow-hidden'
       }
-      aria-label="KTurtle Canvas"
+      aria-label="Kturtle Canvas"
     >
       {/* Ultra-compact Canvas Header */}
       <div

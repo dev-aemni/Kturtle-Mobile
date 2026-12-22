@@ -70,7 +70,7 @@ jobs:
           if [ -n "$INPUT_TITLE" ]; then
             TITLE="$INPUT_TITLE"
           else
-            TITLE="KTurtle $TAG — $DEFAULT_RELEASE_NAME"
+            TITLE="Kturtle $TAG — $DEFAULT_RELEASE_NAME"
           fi
 
           VER_CODE=$((100 + RUN_NUM))
@@ -159,13 +159,13 @@ jobs:
           print(f"Patched build.gradle with versionCode={ver_code}, versionName={ver_name}")
           PY
 
-          # Ensure Pillow (PIL) is available before generating KTurtle icons & splash screens
+          # Ensure Pillow (PIL) is available before generating Kturtle icons & splash screens
           if ! python3 -c "from PIL import Image" 2>/dev/null; then
             python3 -m pip install --break-system-packages pillow || \
             (sudo apt-get update -qq && sudo apt-get install -y -qq python3-pil)
           fi
 
-          # Replace ALL Capacitor default blue icons & splash screens with KTurtle-only assets
+          # Replace ALL Capacitor default blue icons & splash screens with Kturtle-only assets
           python3 - <<'PY'
           import os, pathlib, sys, textwrap
           from PIL import Image
@@ -213,7 +213,7 @@ jobs:
               make_square_icon(legacy_sz, scale=0.88, transparent=False).save(d / "ic_launcher_round.png")
               make_square_icon(fg_sz, scale=0.58, transparent=True).save(d / "ic_launcher_foreground.png")
 
-          # 2. Adaptive icon XMLs using KTurtle foreground on #eff0f1 background (never Capacitor blue)
+          # 2. Adaptive icon XMLs using Kturtle foreground on #eff0f1 background (never Capacitor blue)
           anydpi = res / "mipmap-anydpi-v26"
           anydpi.mkdir(parents=True, exist_ok=True)
           adaptive_xml = textwrap.dedent('''\
@@ -233,7 +233,7 @@ jobs:
               encoding="utf-8",
           )
 
-          # 3. Centered KTurtle splash icon drawable (Android 12+ 288x288 safe zone + pre-12 layer-list)
+          # 3. Centered Kturtle splash icon drawable (Android 12+ 288x288 safe zone + pre-12 layer-list)
           drawable = res / "drawable"
           drawable.mkdir(parents=True, exist_ok=True)
           make_square_icon(288, scale=0.52, transparent=True).save(drawable / "kturtle_splash_icon.png")
@@ -259,7 +259,7 @@ jobs:
                   w, h = existing.size
               make_splash(w, h).save(sp)
 
-          # 5. Patch styles.xml (pre-Android 12) and values-v31/styles.xml (Android 12+) so ONLY KTurtle shows on launch
+          # 5. Patch styles.xml (pre-Android 12) and values-v31/styles.xml (Android 12+) so ONLY Kturtle shows on launch
           styles_xml = values / "styles.xml"
           if styles_xml.exists():
               s_text = styles_xml.read_text(encoding="utf-8")
@@ -287,7 +287,7 @@ jobs:
               encoding="utf-8",
           )
 
-          print("Replaced all Capacitor launcher icons & splash screens with KTurtle-only assets!")
+          print("Replaced all Capacitor launcher icons & splash screens with Kturtle-only assets!")
           PY
 
       - name: Make Gradlew Executable
@@ -313,7 +313,7 @@ jobs:
         run: |
           TAG="${{ steps.version.outputs.tag }}"
           APK_SRC="android/app/build/outputs/apk/debug/app-debug.apk"
-          APK_DEST="android/app/build/outputs/apk/debug/KTurtle-${TAG}.apk"
+          APK_DEST="android/app/build/outputs/apk/debug/Kturtle-${TAG}.apk"
 
           if [ -f "$APK_SRC" ]; then
             cp "$APK_SRC" "$APK_DEST"
@@ -326,8 +326,8 @@ jobs:
       - name: Upload APK as Workflow Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: KTurtle-${{ steps.version.outputs.tag }}
-          path: android/app/build/outputs/apk/debug/KTurtle-*.apk
+          name: Kturtle-${{ steps.version.outputs.tag }}
+          path: android/app/build/outputs/apk/debug/Kturtle-*.apk
           if-no-files-found: error
           retention-days: 14
 
@@ -338,23 +338,23 @@ jobs:
           tag_name: ${{ steps.version.outputs.tag }}
           name: ${{ steps.version.outputs.title }}
           body: |
-            ### 🐢 KTurtle Android Release ${{ steps.version.outputs.tag }}
+            ### 🐢 Kturtle Android Release ${{ steps.version.outputs.tag }}
 
             ${{ github.event.inputs.custom_notes || 'Automated release built and packaged directly via GitHub Actions.' }}
 
             ---
             #### 📦 Download & Install:
-            - **Binary:** [`KTurtle-${{ steps.version.outputs.tag }}.apk`](https://github.com/${{ github.repository }}/releases/download/${{ steps.version.outputs.tag }}/KTurtle-${{ steps.version.outputs.tag }}.apk)
+            - **Binary:** [`Kturtle-${{ steps.version.outputs.tag }}.apk`](https://github.com/${{ github.repository }}/releases/download/${{ steps.version.outputs.tag }}/Kturtle-${{ steps.version.outputs.tag }}.apk)
             - **Version:** `${{ steps.version.outputs.ver_name }}` (Build code: `${{ steps.version.outputs.ver_code }}`)
             - **Date:** ${{ github.event.head_commit.timestamp || 'Auto-generated' }}
 
             #### ✨ Key Features:
-            - **KTurtle 26.12 TurtleScript Engine** with line-by-line execution, step mode, functions, math, and shape commands
+            - **Kturtle 26.12 TurtleScript Engine** with line-by-line execution, step mode, functions, math, and shape commands
             - **Mobile-First High-DPI Canvas** with pan, pinch-zoom, Center Camera, and full-screen/half-screen split rules
-            - **Full KTurtle Menus & Customizable Shortcuts** including Find/Replace, Overwrite Mode, Sprite Switcher, Context Help, and Breeze Light/Dark themes
+            - **Full Kturtle Menus & Customizable Shortcuts** including Find/Replace, Overwrite Mode, Sprite Switcher, Context Help, and Breeze Light/Dark themes
             - **Built-In Examples & Local Saved Projects** with `.turtle`, PNG, SVG, and highlighted HTML export
             - **Persistent Workspace State** that restores code, layout, and preferences across restarts
-          files: android/app/build/outputs/apk/debug/KTurtle-*.apk
+          files: android/app/build/outputs/apk/debug/Kturtle-*.apk
           draft: false
           prerelease: false
           generate_release_notes: true

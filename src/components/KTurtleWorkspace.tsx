@@ -96,8 +96,8 @@ interface MenuItemDef {
 }
 
 const SPRITE_OPTIONS = [
-  { id: '/assets/kturtle/turtle.svg', label: 'KTurtle' },
-  { id: '/assets/kturtle/turtle_grey.svg', label: 'KTurtle (Gray)' },
+  { id: '/assets/kturtle/turtle.svg', label: 'Kturtle' },
+  { id: '/assets/kturtle/turtle_grey.svg', label: 'Kturtle (Gray)' },
   { id: '/assets/kturtle/nearly_a_turtle.svg', label: 'Nearly a Turtle' },
   { id: '/assets/kturtle/crab.svg', label: 'Crab' },
   { id: '/assets/kturtle/ant.svg', label: 'Ant' },
@@ -141,7 +141,7 @@ function buildHighlightedHtml(title: string, code: string): string {
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<title>${escapeHtml(title)} — KTurtle Script</title>
+<title>${escapeHtml(title)} — Kturtle Script</title>
 <style>
   body { font-family: "IBM Plex Mono", ui-monospace, monospace; background: #fcfcfc; color: #232629; margin: 24px; }
   h1 { font-family: system-ui, sans-serif; font-size: 16px; margin-bottom: 12px; }
@@ -1000,7 +1000,7 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
     if (!canvas) return;
     const dataUrl = canvas.toDataURL('image/png');
     const html = `<!doctype html><html><head><title>${escapeHtml(
-      filename || 'KTurtle Canvas'
+      filename || 'Kturtle Canvas'
     )}</title><style>body{margin:0;display:flex;align-items:center;justify-content:center;min-height:100vh;}img{max-width:100%;max-height:100vh;border:1px solid #333;}</style></head><body><img src="${dataUrl}" /></body></html>`;
     printHtmlViaIframe(html);
     flashNotice('Preparing canvas print...');
@@ -1671,12 +1671,12 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
           },
         },
         {
-          label: 'KDE KTurtle Script Guide',
+          label: 'KDE Kturtle Script Guide',
           href: 'https://docs.kde.org/stable5/en/kturtle/kturtle/programming-reference.html',
         },
         { label: 'Keyboard Shortcuts...', action: () => setShortcutsOpen(true) },
         { sep: true },
-        { label: 'About KTurtle', action: () => setAboutOpen(true) },
+        { label: 'About Kturtle', action: () => setAboutOpen(true) },
       ],
     },
   ];
@@ -1735,12 +1735,12 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
       >
         <img
           src={spriteIcon}
-          alt="KTurtle"
+          alt="Kturtle"
           className="w-3.5 h-3.5 object-contain shrink-0"
         />
         <span className="font-semibold tracking-[0.01em] truncate">
           {filename}
-          {dirty ? ' *' : ''} — KTurtle
+          {dirty ? ' *' : ''} — Kturtle
         </span>
         <button
           type="button"
@@ -2652,7 +2652,7 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
             onClick={(e) => e.stopPropagation()}
           >
             <div className="bg-gradient-to-b from-[#3b4650]/95 to-[#2b343d]/95 text-white px-3 py-1.5 text-[12px] font-medium flex items-center justify-between">
-              <span>About KTurtle</span>
+              <span>About Kturtle</span>
               <button type="button" onClick={() => setAboutOpen(false)} aria-label="Close">
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -2662,8 +2662,8 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
                 darkMode ? 'bg-[#1b1e20]' : 'bg-[#fcfcfc]'
               }`}
             >
-              <img src={spriteIcon} alt="KTurtle" className="w-12 h-12 object-contain" />
-              <div className="font-semibold text-[14px]">KTurtle 26.12</div>
+              <img src={spriteIcon} alt="Kturtle" className="w-12 h-12 object-contain" />
+              <div className="font-semibold text-[14px]">Kturtle 26.12</div>
               <div className={darkMode ? 'text-[#a3abb2]' : 'text-[#5a6066]'}>
                 TurtleScript educational programming environment with local saved projects, SVG/PNG/HTML export, customizable shortcuts, and high-DPI pan/zoom canvas.
               </div>
@@ -2682,7 +2682,7 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
             }`}
           >
             <div className="bg-gradient-to-b from-[#3b4650]/95 to-[#2b343d]/95 text-white px-2.5 py-1 text-[11.5px] font-medium">
-              Message — KTurtle
+              Message — Kturtle
             </div>
             <div className="p-3 text-[12.5px] whitespace-pre-wrap">{messageDialog.text}</div>
             <div className="px-3 pb-2.5 flex justify-end">
@@ -2714,7 +2714,7 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
             }`}
           >
             <div className="bg-gradient-to-b from-[#3b4650]/95 to-[#2b343d]/95 text-white px-2.5 py-1 text-[11.5px] font-medium">
-              Input — KTurtle
+              Input — Kturtle
             </div>
             <div className="p-3 flex flex-col gap-1.5">
               <label className="text-[12.5px]">{askDialog.prompt}</label>

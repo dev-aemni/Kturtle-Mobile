@@ -588,7 +588,7 @@ export const KTurtleEditor: React.FC<KTurtleEditorProps> = ({
               caretColor: theme.caret,
             }}
             className="relative z-10 w-full h-full resize-none border-0 outline-none bg-transparent overflow-auto breeze-scroll block"
-            aria-label="KTurtle code editor"
+            aria-label="Kturtle code editor"
           />
         </div>
       </div>

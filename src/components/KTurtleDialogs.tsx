@@ -644,7 +644,7 @@ export const HelpReferenceDialog: React.FC<{
                 darkMode ? 'text-[#9cb1c4]' : 'text-[#4d565d]'
               }`}
             >
-              Shapes (KTurtle 26.12)
+              Shapes (Kturtle 26.12)
             </div>
             rectangle W, H · ellipse W, H · polygon sides, R[, angle[, spoke]] · triangle A, B, C[, angle]
           </div>
@@ -1173,7 +1173,7 @@ export const EditorSettingsDialog: React.FC<EditorSettingsDialogProps> = ({
               }}
             >
               <div>
-                <span style={{ color: t.tokens.comment }}># KTurtle preview</span>
+                <span style={{ color: t.tokens.comment }}># Kturtle preview</span>
               </div>
               <div>
                 <span style={{ color: t.tokens.command }}>reset</span>
