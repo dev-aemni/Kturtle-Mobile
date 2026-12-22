@@ -1187,7 +1187,10 @@ export class TurtleInterpreter {
       } else if (e instanceof Error && e.message === '__ABORT__') {
         return ast;
       } else {
-        this.hooks.onError(e instanceof Error ? e.message : String(e), 1);
+        const errMsg = e instanceof Error ? e.message : String(e);
+        const lineMatch = errMsg.match(/at line (\d+)/i);
+        const errLine = lineMatch ? Number(lineMatch[1]) : 1;
+        this.hooks.onError(errMsg, errLine);
       }
     } finally {
       this.hooks.onLineChange(null);
@@ -1482,10 +1485,8 @@ export class TurtleInterpreter {
         this.hooks.onDraw({ type: 'clear' });
         return null;
       case 'reset':
+        // Reset turtle, pen, and canvas state without wiping hoisted learn declarations
         this.state = createInitialTurtleState();
-        this.globals.clear();
-        this.scopes = [];
-        this.functions.clear();
         this.hooks.onDraw({ type: 'canvasSize', width: 400, height: 400 });
         this.hooks.onDraw({ type: 'canvasColor', r: 255, g: 255, b: 255 });
         this.hooks.onDraw({ type: 'clear' });
