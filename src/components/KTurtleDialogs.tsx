@@ -15,6 +15,15 @@ import {
   ShortcutActionId,
   ShortcutMap,
 } from '../kturtle/shortcuts';
+import {
+  EDITOR_FONT_OPTIONS,
+  EditorFontFamily,
+  getTheme,
+  KTurtleTheme,
+  resolveEditorFont,
+  ThemeId,
+  THEMES,
+} from '../kturtle/themes';
 
 interface ProjectsDialogProps {
   projects: SavedProject[];
@@ -920,6 +929,294 @@ export const ConfigureShortcutsDialog: React.FC<ConfigureShortcutsDialogProps> =
             type="button"
             onClick={onClose}
             className="px-3 py-1 bg-[#3daee9] text-white rounded-[2px] hover:bg-[#31a0db] shrink-0"
+          >
+            Done
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+interface EditorSettingsDialogProps {
+  themeId: ThemeId;
+  fontSize: number;
+  lineSpacing: number;
+  tabSize: 2 | 4;
+  fontFamily: EditorFontFamily;
+  onThemeChange: (id: ThemeId) => void;
+  onFontSizeChange: (size: number) => void;
+  onLineSpacingChange: (spacing: number) => void;
+  onTabSizeChange: (tab: 2 | 4) => void;
+  onFontFamilyChange: (family: EditorFontFamily) => void;
+  onResetDefaults: () => void;
+  onClose: () => void;
+}
+
+export const EditorSettingsDialog: React.FC<EditorSettingsDialogProps> = ({
+  themeId,
+  fontSize,
+  lineSpacing,
+  tabSize,
+  fontFamily,
+  onThemeChange,
+  onFontSizeChange,
+  onLineSpacingChange,
+  onTabSizeChange,
+  onFontFamilyChange,
+  onResetDefaults,
+  onClose,
+}) => {
+  const t: KTurtleTheme = getTheme(themeId);
+  const previewLineH = Math.max(14, Math.round(fontSize * lineSpacing));
+
+  return (
+    <div
+      className="fixed inset-0 z-[9500] bg-black/40 backdrop-blur-[2px] flex items-center justify-center p-3"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-[440px] max-h-[86vh] flex flex-col border rounded-[4px] shadow-xl overflow-hidden"
+        style={{
+          backgroundColor: t.barBg,
+          borderColor: t.border,
+          color: t.text,
+        }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="bg-gradient-to-b from-[#3b4650]/95 to-[#2b343d]/95 text-white px-3 py-1.5 text-[12px] font-medium flex items-center justify-between">
+          <span>Editor &amp; Theme Settings</span>
+          <button type="button" onClick={onClose} className="hover:text-white/75" aria-label="Close">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        <div
+          className="flex-1 min-h-0 overflow-auto breeze-scroll p-3 space-y-3 text-[11.5px]"
+          style={{ backgroundColor: t.editorBg }}
+        >
+          {/* Theme Picker */}
+          <div className="space-y-1.5">
+            <div className="text-[10.5px] font-semibold uppercase tracking-wide" style={{ color: t.mutedText }}>
+              Color Theme
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {THEMES.map((opt) => {
+                const active = opt.id === themeId;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => onThemeChange(opt.id)}
+                    className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-[3px] border text-left transition-colors"
+                    style={{
+                      backgroundColor: active ? t.accentSoft : t.barBg,
+                      borderColor: active ? t.accent : t.border,
+                      color: active ? (t.isDark ? t.text : t.accentText) : t.text,
+                    }}
+                  >
+                    <span className="truncate font-medium text-[11px]">{opt.label}</span>
+                    <span className="flex items-center gap-0.5 shrink-0">
+                      {opt.swatches.map((hex, i) => (
+                        <span
+                          key={i}
+                          className="w-2.5 h-2.5 rounded-full border border-black/20"
+                          style={{ backgroundColor: hex }}
+                        />
+                      ))}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Font Size */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[10.5px] font-semibold uppercase tracking-wide" style={{ color: t.mutedText }}>
+                Font Size
+              </span>
+              <span className="kturtle-mono font-semibold text-[11px]">{fontSize}px</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => onFontSizeChange(Math.max(10, fontSize - 1))}
+                className="w-7 h-7 rounded-[2px] border font-semibold text-[14px] flex items-center justify-center"
+                style={{ backgroundColor: t.buttonBg, borderColor: t.border, color: t.text }}
+                aria-label="Decrease font size"
+              >
+                -
+              </button>
+              <input
+                type="range"
+                min={10}
+                max={22}
+                step={1}
+                value={fontSize}
+                onChange={(e) => onFontSizeChange(Number(e.target.value))}
+                className="flex-1"
+                style={{ accentColor: t.accent }}
+              />
+              <button
+                type="button"
+                onClick={() => onFontSizeChange(Math.min(22, fontSize + 1))}
+                className="w-7 h-7 rounded-[2px] border font-semibold text-[14px] flex items-center justify-center"
+                style={{ backgroundColor: t.buttonBg, borderColor: t.border, color: t.text }}
+                aria-label="Increase font size"
+              >
+                +
+              </button>
+            </div>
+          </div>
+
+          {/* Font Family */}
+          <div className="space-y-1.5">
+            <div className="text-[10.5px] font-semibold uppercase tracking-wide" style={{ color: t.mutedText }}>
+              Font Family
+            </div>
+            <div className="grid grid-cols-3 gap-1.5">
+              {EDITOR_FONT_OPTIONS.map((opt) => {
+                const active = opt.id === fontFamily;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => onFontFamilyChange(opt.id)}
+                    className="px-2 py-1.5 rounded-[3px] border text-[11px] truncate"
+                    style={{
+                      backgroundColor: active ? t.accentSoft : t.barBg,
+                      borderColor: active ? t.accent : t.border,
+                      color: active ? (t.isDark ? t.text : t.accentText) : t.text,
+                    }}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Line Spacing & Tab Size */}
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <div className="text-[10.5px] font-semibold uppercase tracking-wide" style={{ color: t.mutedText }}>
+                Line Spacing
+              </div>
+              <div className="flex gap-1">
+                {[
+                  { val: 1.35, label: 'Tight' },
+                  { val: 1.5, label: 'Normal' },
+                  { val: 1.7, label: 'Roomy' },
+                ].map((opt) => {
+                  const active = Math.abs(lineSpacing - opt.val) < 0.05;
+                  return (
+                    <button
+                      key={opt.val}
+                      type="button"
+                      onClick={() => onLineSpacingChange(opt.val)}
+                      className="flex-1 py-1 rounded-[2px] border text-[10.5px]"
+                      style={{
+                        backgroundColor: active ? t.accentSoft : t.barBg,
+                        borderColor: active ? t.accent : t.border,
+                        color: active ? (t.isDark ? t.text : t.accentText) : t.text,
+                      }}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <div className="text-[10.5px] font-semibold uppercase tracking-wide" style={{ color: t.mutedText }}>
+                Tab Width
+              </div>
+              <div className="flex gap-1">
+                {([2, 4] as const).map((sz) => {
+                  const active = tabSize === sz;
+                  return (
+                    <button
+                      key={sz}
+                      type="button"
+                      onClick={() => onTabSizeChange(sz)}
+                      className="flex-1 py-1 rounded-[2px] border text-[10.5px]"
+                      style={{
+                        backgroundColor: active ? t.accentSoft : t.barBg,
+                        borderColor: active ? t.accent : t.border,
+                        color: active ? (t.isDark ? t.text : t.accentText) : t.text,
+                      }}
+                    >
+                      {sz} spaces
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* Live Preview */}
+          <div className="space-y-1">
+            <div className="text-[10.5px] font-semibold uppercase tracking-wide" style={{ color: t.mutedText }}>
+              Preview
+            </div>
+            <div
+              className="border rounded-[3px] px-2.5 py-2 overflow-x-auto"
+              style={{
+                backgroundColor: t.editorBg,
+                borderColor: t.border,
+                fontFamily: resolveEditorFont(fontFamily),
+                fontSize: `${fontSize}px`,
+                lineHeight: `${previewLineH}px`,
+              }}
+            >
+              <div>
+                <span style={{ color: t.tokens.comment }}># KTurtle preview</span>
+              </div>
+              <div>
+                <span style={{ color: t.tokens.command }}>reset</span>
+              </div>
+              <div>
+                <span style={{ color: t.tokens.keyword }}>repeat</span>{' '}
+                <span style={{ color: t.tokens.number }}>4</span>{' '}
+                <span style={{ color: t.tokens.brace }}>{'{'}</span>
+              </div>
+              <div>
+                {' '.repeat(tabSize)}
+                <span style={{ color: t.tokens.command }}>forward</span>{' '}
+                <span style={{ color: t.tokens.number }}>80</span>
+              </div>
+              <div>
+                {' '.repeat(tabSize)}
+                <span style={{ color: t.tokens.command }}>turnright</span>{' '}
+                <span style={{ color: t.tokens.number }}>90</span>
+              </div>
+              <div>
+                <span style={{ color: t.tokens.brace }}>{'}'}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div
+          className="px-3 py-2 border-t flex items-center justify-between text-[11px]"
+          style={{ backgroundColor: t.barBg, borderColor: t.barBorder }}
+        >
+          <button
+            type="button"
+            onClick={onResetDefaults}
+            className="px-2.5 py-1 rounded-[2px] border"
+            style={{ backgroundColor: t.buttonBg, borderColor: t.border, color: t.text }}
+          >
+            Reset Defaults
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-3.5 py-1 rounded-[2px] text-white font-medium"
+            style={{ backgroundColor: t.accent }}
           >
             Done
           </button>

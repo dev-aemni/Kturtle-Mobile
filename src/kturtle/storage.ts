@@ -1,3 +1,5 @@
+import type { EditorFontFamily, ThemeId } from './themes';
+
 export interface SavedProject {
   id: string;
   name: string;
@@ -28,10 +30,14 @@ export interface WorkspaceSnapshot {
   consoleHistory: string[];
   hadCanvasDrawing: boolean;
   spriteIcon: string;
-  colorScheme: 'light' | 'dark';
+  colorScheme: ThemeId | 'light' | 'dark';
   showErrors: boolean;
   overwriteMode: boolean;
   recentItems: RecentItem[];
+  editorFontSize: number;
+  editorLineSpacing: number;
+  editorTabSize: 2 | 4;
+  editorFontFamily: EditorFontFamily;
 }
 
 const STORAGE_KEY = 'kturtle_saved_projects_v1';

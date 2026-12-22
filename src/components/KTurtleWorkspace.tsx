@@ -14,6 +14,8 @@ import {
   Eye,
   EyeOff,
   Code2,
+  Undo2,
+  Redo2,
 } from 'lucide-react';
 import {
   AstNode,
@@ -47,12 +49,20 @@ import {
   ShortcutActionId,
   ShortcutMap,
 } from '../kturtle/shortcuts';
+import {
+  EditorFontFamily,
+  getTheme,
+  normalizeThemeId,
+  ThemeId,
+  THEMES,
+} from '../kturtle/themes';
 import { KTurtleEditor } from './KTurtleEditor';
 import { CanvasViewMode, PannableCanvas } from './PannableCanvas';
 import {
   ColorPickerDialog,
   ConfigureShortcutsDialog,
   DirectionChooserDialog,
+  EditorSettingsDialog,
   HelpReferenceDialog,
   SaveAsDialog,
   SavedProjectsDialog,
@@ -355,10 +365,29 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
     typeof snap?.showErrors === 'boolean' ? snap.showErrors : true
   );
   const [overwriteMode, setOverwriteMode] = useState(Boolean(snap?.overwriteMode));
-  const [colorScheme, setColorScheme] = useState<'light' | 'dark'>(
-    snap?.colorScheme === 'dark' ? 'dark' : 'light'
+  const [colorScheme, setColorScheme] = useState<ThemeId>(() =>
+    normalizeThemeId(snap?.colorScheme)
   );
-  const darkMode = colorScheme === 'dark';
+  const theme = getTheme(colorScheme);
+  const darkMode = theme.isDark;
+  const [editorFontSize, setEditorFontSize] = useState<number>(
+    typeof snap?.editorFontSize === 'number'
+      ? Math.max(10, Math.min(22, Math.round(snap.editorFontSize)))
+      : 12
+  );
+  const [editorLineSpacing, setEditorLineSpacing] = useState<number>(
+    snap?.editorLineSpacing === 1.35 || snap?.editorLineSpacing === 1.7
+      ? snap.editorLineSpacing
+      : 1.5
+  );
+  const [editorTabSize, setEditorTabSize] = useState<2 | 4>(
+    snap?.editorTabSize === 4 ? 4 : 2
+  );
+  const [editorFontFamily, setEditorFontFamily] = useState<EditorFontFamily>(
+    snap?.editorFontFamily === 'system-mono' || snap?.editorFontFamily === 'sans'
+      ? snap.editorFontFamily
+      : 'ibm-plex'
+  );
   const [spriteIcon, setSpriteIcon] = useState(
     typeof snap?.spriteIcon === 'string' && snap.spriteIcon
       ? snap.spriteIcon
@@ -404,6 +433,7 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
   const [helpOpen, setHelpOpen] = useState(false);
   const [helpTerm, setHelpTerm] = useState<string | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [editorSettingsOpen, setEditorSettingsOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
   const [messageDialog, setMessageDialog] = useState<{ text: string; resolve: () => void } | null>(
     null
@@ -481,6 +511,10 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
         showErrors,
         overwriteMode,
         recentItems,
+        editorFontSize,
+        editorLineSpacing,
+        editorTabSize,
+        editorFontFamily,
       });
     }, 120);
     return () => window.clearTimeout(timer);
@@ -492,6 +526,10 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
     colorScheme,
     consoleHistory,
     dirty,
+    editorFontFamily,
+    editorFontSize,
+    editorLineSpacing,
+    editorTabSize,
     filename,
     hadCanvasDrawing,
     inspectorTab,
@@ -511,7 +549,7 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
     (nextCode: string, recordUndo = true) => {
       if (nextCode === code) return;
       if (recordUndo) {
-        setUndoStack((prev) => [...prev.slice(-49), code]);
+        setUndoStack((prev) => [...prev.slice(-19), code]);
         setRedoStack([]);
       }
       setCode(nextCode);
@@ -524,7 +562,7 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
     if (undoStack.length === 0) return;
     const prev = undoStack[undoStack.length - 1];
     setUndoStack((s) => s.slice(0, -1));
-    setRedoStack((r) => [...r, code]);
+    setRedoStack((r) => [...r.slice(-19), code]);
     setCode(prev);
     setDirty(true);
   }, [code, undoStack]);
@@ -533,7 +571,7 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
     if (redoStack.length === 0) return;
     const next = redoStack[redoStack.length - 1];
     setRedoStack((r) => r.slice(0, -1));
-    setUndoStack((s) => [...s, code]);
+    setUndoStack((s) => [...s.slice(-19), code]);
     setCode(next);
     setDirty(true);
   }, [code, redoStack]);
@@ -613,6 +651,7 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
 
     if (cmd.type === 'clear') {
       drawLogRef.current = [];
+      ctx.clearRect(0, 0, canvasSizeRef.current.width, canvasSizeRef.current.height);
       const [r, g, b] = canvasBgRef.current;
       ctx.fillStyle = `rgb(${r}, ${g}, ${b})`;
       ctx.fillRect(0, 0, canvasSizeRef.current.width, canvasSizeRef.current.height);
@@ -768,7 +807,6 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
       pausedRef.current = false;
       setPaused(false);
       setRunning(true);
-      setHadCanvasDrawing(true);
       setOpenMenu(null);
       setSpeedMenuOpen(false);
 
@@ -778,6 +816,7 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
       await interp.run(scriptOverride ?? code, keepWorld);
 
       if (runSpeed) speedRef.current = prevSpeed;
+      setHadCanvasDrawing(drawLogRef.current.length > 0);
       setRunning(false);
       setPaused(false);
       setActiveLine(null);
@@ -829,7 +868,30 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
     setConsoleHistory((prev) => [trimmed, ...prev.filter((h) => h !== trimmed)].slice(0, 20));
     setConsoleText('');
     setConsoleHistoryOpen(false);
+    const lower = trimmed.toLowerCase();
+    if (lower === 'reset' || lower === 'clear') {
+      if (running) {
+        abortRef.current = true;
+        pausedRef.current = false;
+        setPaused(false);
+        const resume = stepResumeRef.current;
+        stepResumeRef.current = null;
+        resume?.();
+        await new Promise<void>((resolve) => setTimeout(resolve, 20));
+      }
+      if (lower === 'reset') {
+        getInterpreter().resetWorld();
+        setHadCanvasDrawing(false);
+        setErrorState(null);
+        flashNotice('Canvas reset (editor code unchanged)');
+        return;
+      }
+    }
     await handleRun(trimmed, true, 'full-no-highlight');
+    if (lower === 'clear') {
+      setHadCanvasDrawing(false);
+      flashNotice('Canvas cleared (editor code unchanged)');
+    }
   };
 
   const handleNew = useCallback(() => {
@@ -1136,9 +1198,28 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
         else if (directionOpen) setDirectionOpen(false);
         else if (colorOpen) setColorOpen(false);
         else if (helpOpen) setHelpOpen(false);
+        else if (editorSettingsOpen) setEditorSettingsOpen(false);
         else if (aboutOpen) setAboutOpen(false);
         else if (canvasMode === 'full') setCanvasMode('half');
         return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+        if (e.key === '=' || e.key === '+') {
+          e.preventDefault();
+          setEditorFontSize((s) => Math.min(22, s + 1));
+          return;
+        }
+        if (e.key === '-') {
+          e.preventDefault();
+          setEditorFontSize((s) => Math.max(10, s - 1));
+          return;
+        }
+        if (e.key === '0') {
+          e.preventDefault();
+          setEditorFontSize(12);
+          return;
+        }
       }
 
       const match = (id: ShortcutActionId) => eventMatchesShortcut(e, shortcuts[id]);
@@ -1230,6 +1311,7 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
     colorOpen,
     consoleInputRef,
     directionOpen,
+    editorSettingsOpen,
     editorTextareaRef,
     findOpen,
     handleAbort,
@@ -1497,14 +1579,28 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
       items: [
         {
           label: 'Color Scheme',
+          submenu: THEMES.map((opt) => ({
+            label: `${colorScheme === opt.id ? '● ' : '   '}${opt.label}`,
+            action: () => setColorScheme(opt.id),
+          })),
+        },
+        {
+          label: 'Font Size',
           submenu: [
             {
-              label: `${colorScheme === 'light' ? '● ' : '   '}Breeze Light`,
-              action: () => setColorScheme('light'),
+              label: `Increase (${Math.min(22, editorFontSize + 1)}px)`,
+              shortcut: 'Ctrl+=',
+              action: () => setEditorFontSize((s) => Math.min(22, s + 1)),
             },
             {
-              label: `${colorScheme === 'dark' ? '● ' : '   '}Breeze Dark`,
-              action: () => setColorScheme('dark'),
+              label: `Decrease (${Math.max(10, editorFontSize - 1)}px)`,
+              shortcut: 'Ctrl+-',
+              action: () => setEditorFontSize((s) => Math.max(10, s - 1)),
+            },
+            {
+              label: 'Reset to 12px',
+              shortcut: 'Ctrl+0',
+              action: () => setEditorFontSize(12),
             },
           ],
         },
@@ -1533,6 +1629,7 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
           action: () => setSyntaxHighlight((s) => !s),
         },
         { sep: true },
+        { label: 'Editor & Theme Settings...', action: () => setEditorSettingsOpen(true) },
         { label: 'Configure Shortcuts...', action: () => setShortcutsOpen(true) },
       ],
     },
@@ -1584,9 +1681,8 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
 
   return (
     <div
-      className={`flex flex-col w-full h-full overflow-hidden ${
-        darkMode ? 'bg-[#202326] text-[#eff0f1]' : 'bg-[#eff0f1] text-[#232629]'
-      }`}
+      className="flex flex-col w-full h-full overflow-hidden"
+      style={{ backgroundColor: theme.appBg, color: theme.text }}
     >
       <input
         ref={fileInputRef}
@@ -1605,11 +1701,15 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
 
       {/* Refined frosted-glass top bar (no fake minimize/maximize buttons) */}
       <div
-        className={`h-[24px] shrink-0 backdrop-blur-md border-b flex items-center justify-center px-2.5 text-[11px] select-none gap-1.5 ${
-          darkMode
-            ? 'bg-gradient-to-b from-[#343a40]/85 to-[#262a2e]/85 border-[#454b52]/80 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] text-[#eff0f1]'
-            : 'bg-gradient-to-b from-[#ffffff]/80 to-[#e6eaee]/72 border-[#c7cdd3]/80 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] text-[#232629]'
-        }`}
+        className="h-[24px] shrink-0 backdrop-blur-md border-b flex items-center justify-center px-2.5 text-[11px] select-none gap-1.5"
+        style={{
+          background: `linear-gradient(to bottom, ${theme.titleFrom}, ${theme.titleTo})`,
+          borderColor: theme.titleBorder,
+          color: theme.text,
+          boxShadow: theme.isDark
+            ? 'inset 0 1px 0 rgba(255,255,255,0.08)'
+            : 'inset 0 1px 0 rgba(255,255,255,0.85)',
+        }}
       >
         <img
           src={spriteIcon}
@@ -1624,7 +1724,12 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
 
       {/* Compact KTurtle Menu Bar (fixed popover rendered outside to prevent overflow clipping) */}
       <div
-        className={`relative h-[23px] shrink-0 backdrop-blur-sm border-b flex items-center px-0.5 text-[11px] overflow-x-auto breeze-scroll ${barSurface}`}
+        className="relative h-[23px] shrink-0 backdrop-blur-sm border-b flex items-center px-0.5 text-[11px] overflow-x-auto breeze-scroll"
+        style={{
+          backgroundColor: theme.barBg,
+          borderColor: theme.barBorder,
+          color: theme.text,
+        }}
         onClick={(e) => e.stopPropagation()}
       >
         {menus.map((menu) => (
@@ -1673,7 +1778,12 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
 
       {/* Single-row Compact Toolbar */}
       <div
-        className={`shrink-0 h-[32px] border-b flex items-center gap-0.5 px-1.5 text-[11px] overflow-x-auto breeze-scroll ${barSurface}`}
+        className="shrink-0 h-[32px] border-b flex items-center gap-0.5 px-1.5 text-[11px] overflow-x-auto breeze-scroll"
+        style={{
+          backgroundColor: theme.barBg,
+          borderColor: theme.barBorder,
+          color: theme.text,
+        }}
         onClick={(e) => e.stopPropagation()}
       >
         <button
@@ -1712,8 +1822,39 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
           <span className="hidden md:inline">Save</span>
         </button>
 
+        {/* Mobile-only Undo/Redo buttons (20-step history; desktop uses external keyboard) */}
         <div
-          className={`h-4 w-[1px] mx-0.5 shrink-0 ${darkMode ? 'bg-[#454b52]' : 'bg-[#cfd3d6]'}`}
+          className="md:hidden h-4 w-[1px] mx-0.5 shrink-0"
+          style={{ backgroundColor: theme.divider }}
+        />
+        <button
+          type="button"
+          onClick={handleUndo}
+          disabled={undoStack.length === 0}
+          className={`md:hidden h-[24px] w-[24px] flex items-center justify-center rounded-[2px] shrink-0 ${
+            undoStack.length === 0 ? 'opacity-35 cursor-default' : subtleBtn
+          }`}
+          title={`Undo (${undoStack.length}/20)`}
+          aria-label="Undo"
+        >
+          <Undo2 className="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={handleRedo}
+          disabled={redoStack.length === 0}
+          className={`md:hidden h-[24px] w-[24px] flex items-center justify-center rounded-[2px] shrink-0 ${
+            redoStack.length === 0 ? 'opacity-35 cursor-default' : subtleBtn
+          }`}
+          title="Redo"
+          aria-label="Redo"
+        >
+          <Redo2 className="w-3.5 h-3.5" />
+        </button>
+
+        <div
+          className="h-4 w-[1px] mx-0.5 shrink-0"
+          style={{ backgroundColor: theme.divider }}
         />
 
         {/* Run button with fixed speed dropdown */}
@@ -1961,9 +2102,8 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
       {/* Main Dock Area */}
       <div
         ref={dockAreaRef}
-        className={`flex-1 min-h-0 flex flex-col lg:flex-row gap-0.5 p-0.5 sm:gap-1 sm:p-1 overflow-hidden ${
-          darkMode ? 'bg-[#202326]' : 'bg-[#eff0f1]'
-        }`}
+        className="flex-1 min-h-0 flex flex-col lg:flex-row gap-0.5 p-0.5 sm:gap-1 sm:p-1 overflow-hidden"
+        style={{ backgroundColor: theme.appBg }}
       >
         {showEditor && canvasMode !== 'full' && (
           <section
@@ -2002,7 +2142,11 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
               onCloseReplace={() => setReplaceOpen(false)}
               findNavCommand={findNavCommand}
               overwriteMode={overwriteMode}
-              darkMode={darkMode}
+              theme={theme}
+              fontSize={editorFontSize}
+              lineSpacing={editorLineSpacing}
+              tabSize={editorTabSize}
+              fontFamily={editorFontFamily}
             />
           </section>
         )}
@@ -2033,7 +2177,7 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
           running={running}
           heightStyle={`${canvasSharePct}%`}
           spriteSrc={spriteIcon}
-          darkMode={darkMode}
+          theme={theme}
         />
 
         {showInspector && canvasMode !== 'full' && (
@@ -2216,13 +2360,14 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
 
       {/* Ultra-compact KTurtle Status Bar */}
       <footer
-        className={`h-[18px] shrink-0 border-t px-2 flex items-center justify-between gap-2 text-[10px] select-none overflow-hidden ${
-          darkMode
-            ? 'bg-[#2a2e32] border-[#3d4247] text-[#c9d0d6]'
-            : 'bg-[#eff0f1] border-[#cfd3d6] text-[#232629]'
-        }`}
+        className="h-[18px] shrink-0 border-t px-2 flex items-center justify-between gap-2 text-[10px] select-none overflow-hidden"
+        style={{
+          backgroundColor: theme.barBg,
+          borderColor: theme.barBorder,
+          color: theme.text,
+        }}
       >
-        <span className={`truncate ${darkMode ? 'text-[#6cb6ff]' : 'text-[#154c73]'}`}>
+        <span className="truncate" style={{ color: theme.accentText }}>
           {statusNotice || ''}
         </span>
         <div className="flex items-center gap-2.5 shrink-0">
@@ -2313,6 +2458,29 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
           onChange={handleShortcutChange}
           onResetAll={handleResetShortcuts}
           onClose={() => setShortcutsOpen(false)}
+        />
+      )}
+
+      {editorSettingsOpen && (
+        <EditorSettingsDialog
+          themeId={colorScheme}
+          fontSize={editorFontSize}
+          lineSpacing={editorLineSpacing}
+          tabSize={editorTabSize}
+          fontFamily={editorFontFamily}
+          onThemeChange={setColorScheme}
+          onFontSizeChange={setEditorFontSize}
+          onLineSpacingChange={setEditorLineSpacing}
+          onTabSizeChange={setEditorTabSize}
+          onFontFamilyChange={setEditorFontFamily}
+          onResetDefaults={() => {
+            setColorScheme('breeze-light');
+            setEditorFontSize(12);
+            setEditorLineSpacing(1.5);
+            setEditorTabSize(2);
+            setEditorFontFamily('ibm-plex');
+          }}
+          onClose={() => setEditorSettingsOpen(false)}
         />
       )}
 

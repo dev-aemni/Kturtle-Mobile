@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Crosshair, Maximize2, Minimize2, Minus, Plus, X } from 'lucide-react';
 import { TurtleState } from '../kturtle/engine';
+import { getTheme, KTurtleTheme } from '../kturtle/themes';
 
 export type CanvasViewMode = 'hidden' | 'half' | 'full';
 
@@ -13,6 +14,7 @@ interface PannableCanvasProps {
   running: boolean;
   heightStyle?: string;
   spriteSrc?: string;
+  theme?: KTurtleTheme;
   darkMode?: boolean;
 }
 
@@ -28,8 +30,10 @@ export const PannableCanvas: React.FC<PannableCanvasProps> = ({
   running,
   heightStyle,
   spriteSrc = '/assets/kturtle/turtle.svg',
+  theme,
   darkMode = false,
 }) => {
+  const activeTheme = theme || getTheme(darkMode ? 'breeze-dark' : 'breeze-light');
   const viewportRef = useRef<HTMLDivElement>(null);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [zoom, setZoom] = useState(1);
@@ -124,39 +128,37 @@ export const PannableCanvas: React.FC<PannableCanvasProps> = ({
 
   return (
     <section
-      style={
-        !isHidden && !isFull && heightStyle
+      style={{
+        ...(!isHidden && !isFull && heightStyle
           ? ({ '--canvas-basis': heightStyle } as React.CSSProperties)
-          : undefined
-      }
+          : {}),
+        backgroundColor: activeTheme.editorBg,
+        borderColor: activeTheme.border,
+      }}
       className={
         isHidden
           ? 'hidden'
           : isFull
-          ? `flex flex-col flex-1 min-w-0 min-h-0 border rounded-[2px] overflow-hidden ${
-              darkMode ? 'bg-[#1b1e20] border-[#3d4247]' : 'bg-[#fcfcfc] border-[#c5c9cc]'
-            }`
-          : `flex flex-col basis-[var(--canvas-basis,52%)] lg:basis-auto lg:flex-1 min-w-0 min-h-[120px] shrink-0 lg:shrink border rounded-[2px] overflow-hidden ${
-              darkMode ? 'bg-[#1b1e20] border-[#3d4247]' : 'bg-[#fcfcfc] border-[#c5c9cc]'
-            }`
+          ? 'flex flex-col flex-1 min-w-0 min-h-0 border rounded-[2px] overflow-hidden'
+          : 'flex flex-col basis-[var(--canvas-basis,52%)] lg:basis-auto lg:flex-1 min-w-0 min-h-[120px] shrink-0 lg:shrink border rounded-[2px] overflow-hidden'
       }
       aria-label="KTurtle Canvas"
     >
-      {/* Ultra-compact Breeze Canvas Header */}
+      {/* Ultra-compact Canvas Header */}
       <div
-        className={`h-[24px] shrink-0 border-b px-1.5 flex items-center justify-between gap-1 text-[11px] ${
-          darkMode
-            ? 'bg-[#2a2e32] border-[#3d4247] text-[#eff0f1]'
-            : 'bg-[#eff0f1] border-[#d4d6d8] text-[#232629]'
-        }`}
+        className="h-[24px] shrink-0 border-b px-1.5 flex items-center justify-between gap-1 text-[11px]"
+        style={{
+          backgroundColor: activeTheme.barBg,
+          borderColor: activeTheme.barBorder,
+          color: activeTheme.text,
+        }}
       >
         <div className="flex items-center gap-1.5 min-w-0">
           <span className="font-medium whitespace-nowrap">Canvas</span>
           {running && activeLine !== null && (
             <span
-              className={`text-[10px] tabular-nums whitespace-nowrap ${
-                darkMode ? 'text-[#6cb6ff]' : 'text-[#1d5b85]'
-              }`}
+              className="text-[10px] tabular-nums whitespace-nowrap"
+              style={{ color: activeTheme.accentText }}
             >
               L{activeLine}
             </span>
@@ -167,9 +169,8 @@ export const PannableCanvas: React.FC<PannableCanvasProps> = ({
           <button
             type="button"
             onClick={() => setZoom((z) => Number(Math.max(MIN_ZOOM, z - 0.25).toFixed(2)))}
-            className={`h-[20px] w-[20px] flex items-center justify-center rounded-[2px] hover:bg-[#3daee9]/20 ${
-              darkMode ? 'text-[#b6bec4] hover:text-white' : 'text-[#4d565d] hover:text-[#232629]'
-            }`}
+            className="h-[20px] w-[20px] flex items-center justify-center rounded-[2px] hover:opacity-80"
+            style={{ color: activeTheme.mutedText }}
             title="Zoom out"
             aria-label="Zoom out"
           >
@@ -177,9 +178,8 @@ export const PannableCanvas: React.FC<PannableCanvasProps> = ({
           </button>
 
           <span
-            className={`text-[10px] kturtle-mono w-[32px] text-center select-none ${
-              darkMode ? 'text-[#b6bec4]' : 'text-[#5a6066]'
-            }`}
+            className="text-[10px] kturtle-mono w-[32px] text-center select-none"
+            style={{ color: activeTheme.mutedText }}
           >
             {Math.round(zoom * 100)}%
           </span>
@@ -187,9 +187,8 @@ export const PannableCanvas: React.FC<PannableCanvasProps> = ({
           <button
             type="button"
             onClick={() => setZoom((z) => Number(Math.min(MAX_ZOOM, z + 0.25).toFixed(2)))}
-            className={`h-[20px] w-[20px] flex items-center justify-center rounded-[2px] hover:bg-[#3daee9]/20 ${
-              darkMode ? 'text-[#b6bec4] hover:text-white' : 'text-[#4d565d] hover:text-[#232629]'
-            }`}
+            className="h-[20px] w-[20px] flex items-center justify-center rounded-[2px] hover:opacity-80"
+            style={{ color: activeTheme.mutedText }}
             title="Zoom in"
             aria-label="Zoom in"
           >
@@ -197,28 +196,27 @@ export const PannableCanvas: React.FC<PannableCanvasProps> = ({
           </button>
 
           <div
-            className={`w-[1px] h-3.5 mx-0.5 ${darkMode ? 'bg-[#454b52]' : 'bg-[#cfd3d6]'}`}
+            className="w-[1px] h-3.5 mx-0.5"
+            style={{ backgroundColor: activeTheme.divider }}
           />
 
           <button
             type="button"
             onClick={fitToView}
-            className={`h-[20px] px-1.5 flex items-center gap-1 rounded-[2px] hover:bg-[#3daee9]/20 active:bg-[#3daee9]/30 text-[10.5px] font-medium whitespace-nowrap ${
-              darkMode ? 'text-[#eff0f1]' : 'text-[#232629]'
-            }`}
+            className="h-[20px] px-1.5 flex items-center gap-1 rounded-[2px] hover:opacity-85 text-[10.5px] font-medium whitespace-nowrap"
+            style={{ color: activeTheme.text }}
             title="Center Camera"
             aria-label="Center Camera"
           >
-            <Crosshair className={`w-3 h-3 ${darkMode ? 'text-[#6cb6ff]' : 'text-[#1d5b85]'}`} />
+            <Crosshair className="w-3 h-3" style={{ color: activeTheme.accentText }} />
             <span>Center</span>
           </button>
 
           <button
             type="button"
             onClick={() => onModeChange(isFull ? 'half' : 'full')}
-            className={`h-[20px] w-[20px] flex items-center justify-center rounded-[2px] hover:bg-[#3daee9]/20 ${
-              darkMode ? 'text-[#b6bec4] hover:text-white' : 'text-[#4d565d] hover:text-[#232629]'
-            }`}
+            className="h-[20px] w-[20px] flex items-center justify-center rounded-[2px] hover:opacity-80"
+            style={{ color: activeTheme.mutedText }}
             title={isFull ? 'Exit Full Screen' : 'Full Screen Canvas'}
             aria-label={isFull ? 'Exit Full Screen' : 'Full Screen Canvas'}
           >
@@ -228,9 +226,8 @@ export const PannableCanvas: React.FC<PannableCanvasProps> = ({
           <button
             type="button"
             onClick={() => onModeChange('hidden')}
-            className={`h-[20px] w-[20px] flex items-center justify-center rounded-[2px] hover:bg-[#3daee9]/20 ${
-              darkMode ? 'text-[#b6bec4] hover:text-white' : 'text-[#4d565d] hover:text-[#232629]'
-            }`}
+            className="h-[20px] w-[20px] flex items-center justify-center rounded-[2px] hover:opacity-80"
+            style={{ color: activeTheme.mutedText }}
             title="Hide Canvas"
             aria-label="Hide Canvas"
           >
@@ -247,9 +244,10 @@ export const PannableCanvas: React.FC<PannableCanvasProps> = ({
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
         onWheel={handleWheel}
+        style={{ backgroundColor: activeTheme.canvasBackdrop }}
         className={`relative flex-1 min-h-0 overflow-hidden flex items-center justify-center touch-none select-none ${
-          darkMode ? 'bg-[#171a1c]' : 'bg-[#e7e9eb]'
-        } ${isDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
+          isDragging ? 'cursor-grabbing' : 'cursor-grab'
+        }`}
       >
         <div
           className="relative shrink-0 border border-[#232629]/80 shadow-[0_2px_10px_rgba(0,0,0,0.18)]"
@@ -261,10 +259,7 @@ export const PannableCanvas: React.FC<PannableCanvasProps> = ({
             willChange: 'transform',
           }}
         >
-          <canvas
-            ref={canvasRef}
-            className="w-full h-full block"
-          />
+          <canvas ref={canvasRef} className="w-full h-full block" />
           {turtleState.spriteVisible && (
             <img
               src={spriteSrc}

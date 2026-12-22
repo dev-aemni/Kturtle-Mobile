@@ -9,5 +9,14 @@
   "android": {
     "backgroundColor": "#eff0f1",
     "allowMixedContent": false
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 0,
+      "launchAutoHide": true,
+      "backgroundColor": "#eff0f1",
+      "showSpinner": false,
+      "androidSplashResourceName": "launch_splash"
+    }
   }
 }

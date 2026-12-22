@@ -310,8 +310,13 @@ export function tokenize(code: string, includeWhitespace = false): Token[] {
       continue;
     }
 
-    if (ch === ' ' || ch === '\t') {
-      while (i < len && (code[i] === ' ' || code[i] === '\t')) {
+    if (ch === '\u200B' || ch === '\u200C' || ch === '\u200D' || ch === '\uFEFF') {
+      i += 1;
+      continue;
+    }
+
+    if (ch === ' ' || ch === '\t' || ch === '\u00A0') {
+      while (i < len && (code[i] === ' ' || code[i] === '\t' || code[i] === '\u00A0')) {
         i += 1;
         column += 1;
       }
@@ -1478,10 +1483,14 @@ export class TurtleInterpreter {
         return null;
       case 'reset':
         this.state = createInitialTurtleState();
+        this.globals.clear();
+        this.scopes = [];
+        this.functions.clear();
         this.hooks.onDraw({ type: 'canvasSize', width: 400, height: 400 });
         this.hooks.onDraw({ type: 'canvasColor', r: 255, g: 255, b: 255 });
         this.hooks.onDraw({ type: 'clear' });
         this.hooks.onStateChange({ ...this.state });
+        this.emitInspector();
         return null;
       case 'spriteshow':
         this.state.spriteVisible = true;
