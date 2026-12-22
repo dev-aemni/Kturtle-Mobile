@@ -177,12 +177,14 @@ jobs:
 
           resample_mode = getattr(Image, "Resampling", Image).LANCZOS
           res = pathlib.Path("android/app/src/main/res")
-          bg_hex = (239, 240, 241, 255)  # #eff0f1
+          splash_bg = (239, 240, 241, 255)  # #eff0f1 (used only for launch splash screen)
+          splash_bg_hex = "#eff0f1"
 
+          # Load exact transparent RGBA logo uploaded by the user without altering its pixels
           src_img = Image.open(icon_src).convert("RGBA")
 
-          def make_square_icon(size: int, scale: float = 0.78, transparent: bool = False) -> Image.Image:
-              bg = (0, 0, 0, 0) if transparent else bg_hex
+          def make_square_icon(size: int, scale: float = 0.92, transparent: bool = True) -> Image.Image:
+              bg = (0, 0, 0, 0) if transparent else splash_bg
               canvas = Image.new("RGBA", (size, size), bg)
               inner = max(1, int(round(size * scale)))
               fg = src_img.resize((inner, inner), resample_mode)
@@ -191,14 +193,14 @@ jobs:
               return canvas
 
           def make_splash(w: int, h: int) -> Image.Image:
-              canvas = Image.new("RGBA", (w, h), bg_hex)
+              canvas = Image.new("RGBA", (w, h), splash_bg)
               icon_size = max(96, int(round(min(w, h) * 0.28)))
               fg = src_img.resize((icon_size, icon_size), resample_mode)
               offset = ((w - icon_size) // 2, (h - icon_size) // 2)
               canvas.alpha_composite(fg, offset)
               return canvas.convert("RGB")
 
-          # 1. Properly sized launcher icons + adaptive foregrounds for every mipmap density
+          # 1. Fully transparent RGBA launcher icons for every mipmap density (no solid box/circle behind logo)
           mipmap_sizes = {
               "mipmap-mdpi": (48, 108),
               "mipmap-hdpi": (72, 162),
@@ -209,31 +211,27 @@ jobs:
           for folder, (legacy_sz, fg_sz) in mipmap_sizes.items():
               d = res / folder
               d.mkdir(parents=True, exist_ok=True)
-              make_square_icon(legacy_sz, scale=0.88, transparent=False).save(d / "ic_launcher.png")
-              make_square_icon(legacy_sz, scale=0.88, transparent=False).save(d / "ic_launcher_round.png")
-              make_square_icon(fg_sz, scale=0.58, transparent=True).save(d / "ic_launcher_foreground.png")
+              make_square_icon(legacy_sz, scale=0.92, transparent=True).save(d / "ic_launcher.png")
+              make_square_icon(legacy_sz, scale=0.92, transparent=True).save(d / "ic_launcher_round.png")
+              make_square_icon(fg_sz, scale=0.66, transparent=True).save(d / "ic_launcher_foreground.png")
 
-          # 2. Adaptive icon XMLs using Kturtle foreground on #eff0f1 background (never Capacitor blue)
+          # 2. Remove Capacitor's adaptive-icon XMLs so launchers render the exact transparent PNG mipmaps
+          #    instead of wrapping the logo in a solid frame or filling transparent adaptive layers black/white.
           anydpi = res / "mipmap-anydpi-v26"
-          anydpi.mkdir(parents=True, exist_ok=True)
-          adaptive_xml = textwrap.dedent('''\
-              <?xml version="1.0" encoding="utf-8"?>
-              <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-                  <background android:drawable="@color/ic_launcher_background"/>
-                  <foreground android:drawable="@mipmap/ic_launcher_foreground"/>
-              </adaptive-icon>
-          ''')
-          (anydpi / "ic_launcher.xml").write_text(adaptive_xml, encoding="utf-8")
-          (anydpi / "ic_launcher_round.xml").write_text(adaptive_xml, encoding="utf-8")
+          if anydpi.exists():
+              for xml_name in ("ic_launcher.xml", "ic_launcher_round.xml"):
+                  target = anydpi / xml_name
+                  if target.exists():
+                      target.unlink()
 
           values = res / "values"
           values.mkdir(parents=True, exist_ok=True)
           (values / "ic_launcher_background.xml").write_text(
-              '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#eff0f1</color>\n</resources>\n',
+              '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#00000000</color>\n    <color name="kturtle_splash_background">' + splash_bg_hex + '</color>\n</resources>\n',
               encoding="utf-8",
           )
 
-          # 3. Centered Kturtle splash icon drawable (Android 12+ 288x288 safe zone + pre-12 layer-list)
+          # 3. Centered transparent Kturtle splash icon drawable (Android 12+ 288x288 safe zone + pre-12 layer-list)
           drawable = res / "drawable"
           drawable.mkdir(parents=True, exist_ok=True)
           make_square_icon(288, scale=0.52, transparent=True).save(drawable / "kturtle_splash_icon.png")
@@ -242,7 +240,7 @@ jobs:
               textwrap.dedent('''\
                   <?xml version="1.0" encoding="utf-8"?>
                   <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-                      <item android:drawable="@color/ic_launcher_background" />
+                      <item android:drawable="@color/kturtle_splash_background" />
                       <item android:gravity="center">
                           <bitmap
                               android:gravity="center"
@@ -269,16 +267,16 @@ jobs:
           values_v31 = res / "values-v31"
           values_v31.mkdir(parents=True, exist_ok=True)
           (values_v31 / "styles.xml").write_text(
-              textwrap.dedent('''\
+              textwrap.dedent(f'''\
                   <?xml version="1.0" encoding="utf-8"?>
                   <resources>
                       <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
-                          <item name="windowSplashScreenBackground">#eff0f1</item>
+                          <item name="windowSplashScreenBackground">{splash_bg_hex}</item>
                           <item name="windowSplashScreenAnimatedIcon">@drawable/kturtle_splash_icon</item>
-                          <item name="windowSplashScreenIconBackgroundColor">#eff0f1</item>
-                          <item name="android:windowSplashScreenBackground">#eff0f1</item>
+                          <item name="windowSplashScreenIconBackgroundColor">{splash_bg_hex}</item>
+                          <item name="android:windowSplashScreenBackground">{splash_bg_hex}</item>
                           <item name="android:windowSplashScreenAnimatedIcon">@drawable/kturtle_splash_icon</item>
-                          <item name="android:windowSplashScreenIconBackgroundColor">#eff0f1</item>
+                          <item name="android:windowSplashScreenIconBackgroundColor">{splash_bg_hex}</item>
                           <item name="android:background">@drawable/launch_splash</item>
                           <item name="postSplashScreenTheme">@style/AppTheme.NoActionBar</item>
                       </style>
@@ -287,7 +285,7 @@ jobs:
               encoding="utf-8",
           )
 
-          print("Replaced all Capacitor launcher icons & splash screens with Kturtle-only assets!")
+          print("Configured transparent Kturtle launcher icons & splash screens!")
 
           # 6. Lock Android WebView textZoom to 100 so system font scaling never desyncs editor caret vs highlight text
           main_activity_candidates = list(pathlib.Path("android/app/src/main/java").rglob("MainActivity.java"))

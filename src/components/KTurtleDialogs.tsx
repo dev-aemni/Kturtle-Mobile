@@ -1332,18 +1332,13 @@ export const OfflineHandbookDialog: React.FC<{
 
   return (
     <div
-      className="fixed inset-0 z-[9500] bg-black/45 backdrop-blur-[2px] flex items-center justify-center p-2 sm:p-4"
-      onClick={onClose}
+      className={`fixed inset-0 z-[9500] w-full h-full flex flex-col overflow-hidden ${
+        darkMode
+          ? 'bg-[#2a2e32] text-[#eff0f1]'
+          : 'bg-[#eff0f1] text-[#232629]'
+      }`}
     >
-      <div
-        className={`w-full max-w-[780px] h-[88vh] flex flex-col border rounded-[4px] shadow-2xl overflow-hidden ${
-          darkMode
-            ? 'bg-[#2a2e32] border-[#454b52] text-[#eff0f1]'
-            : 'bg-[#eff0f1] border-[#bfc4c8] text-[#232629]'
-        }`}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="bg-gradient-to-b from-[#3b4650]/95 to-[#2b343d]/95 text-white px-3 py-1.5 text-[12px] font-medium flex items-center justify-between shrink-0">
+      <div className="bg-gradient-to-b from-[#3b4650] to-[#2b343d] text-white px-3 py-2 text-[12.5px] font-medium flex items-center justify-between shrink-0">
           <div className="flex items-center gap-1.5 min-w-0">
             <BookOpen className="w-3.5 h-3.5 shrink-0" />
             <span className="truncate">Kturtle Handbook (Offline)</span>
@@ -1438,7 +1433,6 @@ export const OfflineHandbookDialog: React.FC<{
           onLoad={handleIframeLoad}
           className="w-full flex-1 border-0 bg-white"
         />
-      </div>
     </div>
   );
 };

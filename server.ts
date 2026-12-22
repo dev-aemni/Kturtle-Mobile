@@ -99,7 +99,221 @@ function sanitizeWorkspace(raw: unknown): WorkspaceContext {
   };
 }
 
-function buildSystemPrompt(ws: WorkspaceContext): string {
+interface HandbookSection {
+  page: string;
+  title: string;
+  text: string;
+  titleLower: string;
+  textLower: string;
+}
+
+const HANDBOOK_FILES = [
+  'commands.html',
+  'controlling-execution.html',
+  'operators.html',
+  'reference.html',
+  'assignment-of-variables.html',
+  'learn.html',
+  'command-index.html',
+  'getting-started.html',
+  'using-kturtle.html',
+  'Glossary.html',
+  'the-menubar.html',
+  'the-canvas.html',
+  'the-inspector.html',
+  'the-toolbar.html',
+  'the-statusbar.html',
+  'features-of-kturtle.html',
+  'introduction.html',
+  'index.html',
+];
+
+const COMMAND_ALIASES: Record<string, string> = {
+  fw: 'forward',
+  bw: 'backward',
+  tl: 'turnleft',
+  tr: 'turnright',
+  dir: 'direction',
+  gx: 'gox',
+  gy: 'goy',
+  pu: 'penup',
+  pd: 'pendown',
+  pw: 'penwidth',
+  pc: 'pencolor',
+  cc: 'canvascolor',
+  cs: 'canvassize',
+  ccl: 'clear',
+  ss: 'spriteshow',
+  sh: 'spritehide',
+  rnd: 'random',
+};
+
+const STOPWORDS = new Set([
+  'the', 'this', 'that', 'with', 'from', 'have', 'what', 'when', 'where', 'which',
+  'how', 'can', 'could', 'would', 'should', 'please', 'help', 'show', 'make',
+  'write', 'draw', 'code', 'script', 'program', 'app', 'kturtle', 'turtle',
+  'about', 'does', 'into', 'your', 'mine', 'give', 'want', 'need', 'like',
+  'some', 'more', 'very', 'just', 'then', 'than', 'also', 'here', 'there',
+  'are', 'was', 'were', 'been', 'will', 'don', 'dont', 'fix', 'run', 'check',
+  'error', 'line', 'why', 'its', 'you', 'me', 'my',
+]);
+
+function decodeEntities(input: string): string {
+  return input
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&#(\d+);/g, (_m, n) => {
+      const code = Number(n);
+      return Number.isFinite(code) && code > 0 && code < 0x110000 ? String.fromCodePoint(code) : '';
+    })
+    .replace(/&#x([0-9a-f]+);/gi, (_m, h) => {
+      const code = parseInt(h, 16);
+      return Number.isFinite(code) && code > 0 && code < 0x110000 ? String.fromCodePoint(code) : '';
+    });
+}
+
+function stripTags(html: string): string {
+  return decodeEntities(
+    html
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<[^>]+>/g, ' ')
+  )
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+let cachedSections: HandbookSection[] | null = null;
+
+function getHandbookDir(): string | null {
+  const candidates = [
+    path.resolve(__dirname, 'public/assets/kturtle-docs'),
+    path.resolve(__dirname, 'dist/assets/kturtle-docs'),
+  ];
+  for (const dir of candidates) {
+    if (fs.existsSync(dir)) return dir;
+  }
+  return null;
+}
+
+function loadHandbookSections(): HandbookSection[] {
+  if (cachedSections) return cachedSections;
+  const dir = getHandbookDir();
+  if (!dir) {
+    cachedSections = [];
+    return cachedSections;
+  }
+
+  const sections: HandbookSection[] = [];
+  for (const filename of HANDBOOK_FILES) {
+    const filePath = path.join(dir, filename);
+    if (!fs.existsSync(filePath)) continue;
+    try {
+      let html = fs.readFileSync(filePath, 'utf8');
+      const bodyMatch = html.match(/<div id="contentBody"[^>]*>([\s\S]*?)<div id="footer"/i);
+      if (bodyMatch) html = bodyMatch[1];
+
+      const pageTitleMatch = html.match(/<h[12][^>]*>([\s\S]*?)<\/h[12]>/i);
+      const pageTitle = pageTitleMatch ? stripTags(pageTitleMatch[1]) : filename.replace('.html', '');
+
+      // Split into logical subsections by heading tags
+      const parts = html.split(/(?=<h[234]\b)/i);
+      for (const part of parts) {
+        const headingMatch = part.match(/<h[234][^>]*>([\s\S]*?)<\/h[234]>/i);
+        const heading = headingMatch ? stripTags(headingMatch[1]) : pageTitle;
+        const text = stripTags(part);
+        if (text.length < 25) continue;
+
+        // Keep sections compact so excerpts stay focused and fast
+        if (text.length <= 1200) {
+          sections.push({
+            page: filename,
+            title: heading,
+            text,
+            titleLower: heading.toLowerCase(),
+            textLower: text.toLowerCase(),
+          });
+        } else {
+          let offset = 0;
+          let chunkIdx = 0;
+          while (offset < text.length && chunkIdx < 6) {
+            const slice = text.slice(offset, offset + 1100);
+            sections.push({
+              page: filename,
+              title: chunkIdx === 0 ? heading : `${heading} (cont.)`,
+              text: slice,
+              titleLower: heading.toLowerCase(),
+              textLower: slice.toLowerCase(),
+            });
+            offset += 950;
+            chunkIdx += 1;
+          }
+        }
+      }
+    } catch {
+      // Skip unreadable file safely
+    }
+  }
+
+  cachedSections = sections;
+  return sections;
+}
+
+function extractSearchTerms(query: string): string[] {
+  const raw = query.toLowerCase().match(/[a-z][a-z0-9_]{1,30}/g) || [];
+  const terms = new Set<string>();
+  for (const tok of raw) {
+    if (STOPWORDS.has(tok) && !COMMAND_ALIASES[tok]) continue;
+    terms.add(tok);
+    if (COMMAND_ALIASES[tok]) terms.add(COMMAND_ALIASES[tok]);
+  }
+  return Array.from(terms).slice(0, 14);
+}
+
+function searchHandbook(query: string, maxChars = 2200, maxResults = 3): string {
+  const terms = extractSearchTerms(query);
+  if (terms.length === 0) return '';
+
+  const sections = loadHandbookSections();
+  if (sections.length === 0) return '';
+
+  const scored: { sec: HandbookSection; score: number }[] = [];
+  for (const sec of sections) {
+    let score = 0;
+    for (const term of terms) {
+      const reWord = new RegExp(`\\b${term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'g');
+      const titleMatches = (sec.titleLower.match(reWord) || []).length;
+      const bodyMatches = (sec.textLower.match(reWord) || []).length;
+      if (titleMatches > 0) score += titleMatches * 8;
+      if (bodyMatches > 0) score += Math.min(bodyMatches, 6) * 2;
+      if (bodyMatches === 0 && titleMatches === 0 && term.length >= 4 && sec.textLower.includes(term)) {
+        score += 1;
+      }
+    }
+    if (score >= 4) {
+      scored.push({ sec, score });
+    }
+  }
+
+  scored.sort((a, b) => b.score - a.score);
+  const picked: string[] = [];
+  let total = 0;
+  for (const { sec } of scored) {
+    if (picked.length >= maxResults) break;
+    const block = `[${sec.page} — ${sec.title}]\n${sec.text}`;
+    if (total + block.length > maxChars && picked.length > 0) break;
+    picked.push(block.slice(0, Math.max(400, maxChars - total)));
+    total += block.length;
+  }
+
+  return picked.join('\n\n');
+}
+
+function buildSystemPrompt(ws: WorkspaceContext, docsExcerpts: string): string {
   const numberedCode = ws.code
     ? ws.code
         .split('\n')
@@ -156,6 +370,11 @@ function buildSystemPrompt(ws: WorkspaceContext): string {
     '```',
     'Rules: Always use \\n escapes inside JSON strings. Do not include raw code fences AND duplicate huge code explanations when an action block already applies the code. Confirm briefly in plain sentences what you did.',
     '',
+    'OFFLINE HANDBOOK ACCESS:',
+    '- You have access to the full bundled offline Kturtle KF6 handbook.',
+    '- If you ever need to check exact command syntax, behavior, operators, or menus from the handbook before answering, reply ONLY with: [[LOOKUP: short search keywords]]',
+    '- The app will silently fetch the matching handbook section for you so you can give an accurate answer. Never mention [[LOOKUP:...]] to the user.',
+    '',
     'CURRENT WORKSPACE STATE:',
     `File: ${ws.filename}`,
     errorBlock,
@@ -163,11 +382,15 @@ function buildSystemPrompt(ws: WorkspaceContext): string {
     `Saved Projects: ${savedBlock}`,
     'Editor Code:',
     numberedCode,
+    ...(docsExcerpts
+      ? ['', 'RELEVANT OFFLINE HANDBOOK EXCERPTS:', docsExcerpts]
+      : []),
   ].join('\n');
 }
 
 function scrubReply(text: string): string {
   return text
+    .replace(/\[\[\s*LOOKUP\s*:[^\]]*\]\]/gi, '')
     .replace(/\bopen\s*router(\/free)?\b/gi, 'the assistant')
     .trim();
 }
@@ -202,12 +425,17 @@ async function startServer() {
     }
 
     const workspace = sanitizeWorkspace(req.body?.workspace);
-    const systemPrompt = buildSystemPrompt(workspace);
+    const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user')?.content || '';
+    const autoQuery = [lastUserMsg, workspace.errorMessage || ''].filter(Boolean).join(' ');
+    const docsExcerpts = searchHandbook(autoQuery, 2200, 3);
+    const systemPrompt = buildSystemPrompt(workspace, docsExcerpts);
 
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 25_000);
 
-    try {
+    const callUpstream = async (
+      chatMessages: { role: 'system' | 'user' | 'assistant'; content: string }[]
+    ): Promise<string | null> => {
       const upstreamRes = await fetch('https://openrouter.ai/api/v1/chat/completions', {
         method: 'POST',
         headers: {
@@ -217,32 +445,60 @@ async function startServer() {
         },
         body: JSON.stringify({
           model: 'openrouter/free',
-          messages: [{ role: 'system', content: systemPrompt }, ...messages],
+          messages: chatMessages,
           temperature: 0.35,
           max_tokens: 900,
         }),
         signal: controller.signal,
       });
 
-      clearTimeout(timeout);
+      if (!upstreamRes.ok) return null;
+      const data = (await upstreamRes.json()) as {
+        choices?: { message?: { content?: unknown } }[];
+      };
+      const rawContent = data?.choices?.[0]?.message?.content;
+      return typeof rawContent === 'string' && rawContent.trim() ? rawContent : null;
+    };
 
-      if (!upstreamRes.ok) {
-        // Never leak upstream error details, provider names, or status codes to users
+    try {
+      const baseMessages: { role: 'system' | 'user' | 'assistant'; content: string }[] = [
+        { role: 'system', content: systemPrompt },
+        ...messages,
+      ];
+
+      let rawContent = await callUpstream(baseMessages);
+      if (!rawContent) {
+        clearTimeout(timeout);
         res.status(200).json({
           reply: 'Couldn’t get a response right now. Please try again in a moment.',
         });
         return;
       }
 
-      const data = (await upstreamRes.json()) as {
-        choices?: { message?: { content?: unknown } }[];
-      };
-      const rawContent = data?.choices?.[0]?.message?.content;
-      const content =
-        typeof rawContent === 'string' && rawContent.trim()
-          ? scrubReply(rawContent)
-          : '';
+      // Allow one silent on-demand lookup against the bundled offline handbook
+      const lookupMatch = rawContent.match(/\[\[\s*LOOKUP\s*:\s*([^\]]{1,120})\]\]/i);
+      if (lookupMatch) {
+        const lookupQuery = lookupMatch[1].trim();
+        const found =
+          searchHandbook(lookupQuery, 3200, 4) ||
+          'No exact matching section found in the offline handbook.';
+        const followUp = await callUpstream([
+          ...baseMessages,
+          {
+            role: 'system',
+            content:
+              `OFFLINE HANDBOOK LOOKUP RESULT FOR "${lookupQuery}":\n${found}\n\n` +
+              'Now answer the user directly using this information. Do NOT output [[LOOKUP:...]] again.',
+          },
+        ]);
+        if (followUp) {
+          rawContent = followUp;
+        }
+      }
 
+      clearTimeout(timeout);
+
+      const content = scrubReply(rawContent);
       if (!content) {
         res.status(200).json({
           reply: 'Couldn’t generate a reply for that. Please try rephrasing.',
