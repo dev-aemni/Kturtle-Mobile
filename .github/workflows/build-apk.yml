@@ -19,6 +19,10 @@ on:
         description: 'Custom Release Notes / Changelog (optional)'
         required: false
         default: ''
+      api_base_url:
+        description: 'Hosted Kturtle backend URL for the assistant (e.g. https://your-server.example.com)'
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -87,9 +91,15 @@ jobs:
 
       - name: Install Dependencies & Build Web App
         env:
-          VITE_API_BASE_URL: ${{ vars.API_BASE_URL || '' }}
-          OPENROUTER_API: ${{ secrets.OPENROUTER_API }}
+          # Point this to a live hosted server running server.ts (which holds OPENROUTER_API server-side).
+          # Never embed OPENROUTER_API directly inside the static APK bundle.
+          VITE_API_BASE_URL: ${{ github.event.inputs.api_base_url || vars.API_BASE_URL || secrets.API_BASE_URL || '' }}
         run: |
+          if [ -z "$VITE_API_BASE_URL" ]; then
+            echo "::warning::API_BASE_URL is empty. The Android APK has no built-in Node server, so the assistant will be unreachable until API_BASE_URL points to a deployed server.ts host."
+          else
+            echo "Building APK with backend URL configured."
+          fi
           if [ -f package-lock.json ]; then
             npm ci --legacy-peer-deps
           else

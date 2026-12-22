@@ -400,7 +400,38 @@ async function startServer() {
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '128kb' }));
 
-  // Minimal same-origin CORS support for APK/preview if needed
+  // Allow Capacitor Android/iOS WebView origins and configured app/custom origins to call /api/chat
+  const allowedOrigins = new Set<string>([
+    'https://localhost',
+    'http://localhost',
+    'capacitor://localhost',
+    'ionic://localhost',
+  ]);
+  if (process.env.APP_URL) {
+    allowedOrigins.add(process.env.APP_URL.trim().replace(/\/+$/, ''));
+  }
+  if (process.env.ALLOWED_ORIGINS) {
+    for (const entry of process.env.ALLOWED_ORIGINS.split(',')) {
+      const cleaned = entry.trim().replace(/\/+$/, '');
+      if (cleaned) allowedOrigins.add(cleaned);
+    }
+  }
+
+  app.use('/api/chat', (req: Request, res: Response, next) => {
+    const origin = req.headers.origin;
+    if (origin && allowedOrigins.has(origin.replace(/\/+$/, ''))) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    }
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
+
   app.post('/api/chat', async (req: Request, res: Response) => {
     const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
     if (isRateLimited(clientIp)) {
