@@ -1,0 +1,60 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    height: 100dvh;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    font-family: "Noto Sans", system-ui, -apple-system, sans-serif;
+    background-color: #eff0f1;
+    color: #232629;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  html.dark,
+  html.dark body,
+  html.dark #root {
+    background-color: #202326;
+    color: #eff0f1;
+  }
+
+  button,
+  [role="button"] {
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+.kturtle-mono {
+  font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Authentic thin Breeze scrollbars */
+.breeze-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.breeze-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.breeze-scroll::-webkit-scrollbar-thumb {
+  background: rgba(35, 38, 41, 0.22);
+  border-radius: 9999px;
+}
+
+html.dark .breeze-scroll::-webkit-scrollbar-thumb {
+  background: rgba(239, 240, 241, 0.22);
+}
+
+.breeze-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(61, 174, 233, 0.65);
+}
