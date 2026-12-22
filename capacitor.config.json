@@ -1,6 +1,6 @@
 {
   "appId": "io.kturtle.mobile",
-  "appName": "KTurtle",
+  "appName": "KTurtle Mobile",
   "webDir": "dist",
   "backgroundColor": "#eff0f1",
   "server": {

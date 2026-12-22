@@ -16,6 +16,7 @@ import {
   Code2,
   Undo2,
   Redo2,
+  MessageSquare,
 } from 'lucide-react';
 import {
   AstNode,
@@ -56,6 +57,16 @@ import {
   ThemeId,
   THEMES,
 } from '../kturtle/themes';
+import {
+  AssistantAction,
+  AssistantMessage,
+  clearChatHistory,
+  loadChatHistory,
+  parseAssistantReply,
+  saveChatHistory,
+  sendAssistantMessage,
+} from '../kturtle/assistant';
+import { KTurtleAssistantDrawer } from './KTurtleAssistantDrawer';
 import { KTurtleEditor } from './KTurtleEditor';
 import { CanvasViewMode, PannableCanvas } from './PannableCanvas';
 import {
@@ -434,6 +445,11 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
   const [helpTerm, setHelpTerm] = useState<string | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [editorSettingsOpen, setEditorSettingsOpen] = useState(false);
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [assistantMessages, setAssistantMessages] = useState<AssistantMessage[]>(() =>
+    loadChatHistory()
+  );
+  const [assistantLoading, setAssistantLoading] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
   const [messageDialog, setMessageDialog] = useState<{ text: string; resolve: () => void } | null>(
     null
@@ -464,6 +480,10 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
     if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current);
     noticeTimerRef.current = window.setTimeout(() => setStatusNotice(null), 1800);
   }, []);
+
+  useEffect(() => {
+    saveChatHistory(assistantMessages);
+  }, [assistantMessages]);
 
   const pushRecentItem = useCallback((item: RecentItem) => {
     setRecentItems((prev) => {
@@ -1199,6 +1219,7 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
         else if (colorOpen) setColorOpen(false);
         else if (helpOpen) setHelpOpen(false);
         else if (editorSettingsOpen) setEditorSettingsOpen(false);
+        else if (assistantOpen) setAssistantOpen(false);
         else if (aboutOpen) setAboutOpen(false);
         else if (canvasMode === 'full') setCanvasMode('half');
         return;
@@ -1307,6 +1328,7 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     aboutOpen,
+    assistantOpen,
     canvasMode,
     colorOpen,
     consoleInputRef,
@@ -1701,7 +1723,7 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
 
       {/* Refined frosted-glass top bar (no fake minimize/maximize buttons) */}
       <div
-        className="h-[24px] shrink-0 backdrop-blur-md border-b flex items-center justify-center px-2.5 text-[11px] select-none gap-1.5"
+        className="relative h-[24px] shrink-0 backdrop-blur-md border-b flex items-center justify-center px-8 text-[11px] select-none gap-1.5"
         style={{
           background: `linear-gradient(to bottom, ${theme.titleFrom}, ${theme.titleTo})`,
           borderColor: theme.titleBorder,
@@ -1720,6 +1742,15 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
           {filename}
           {dirty ? ' *' : ''} — KTurtle
         </span>
+        <button
+          type="button"
+          onClick={() => setAssistantOpen((o) => !o)}
+          className="absolute right-1.5 top-1/2 -translate-y-1/2 h-[18px] w-[18px] flex items-center justify-center rounded-[2px] opacity-65 hover:opacity-100 transition-opacity"
+          style={{ color: theme.text }}
+          aria-label="Assistant"
+        >
+          <MessageSquare className="w-3.5 h-3.5" />
+        </button>
       </div>
 
       {/* Compact KTurtle Menu Bar (fixed popover rendered outside to prevent overflow clipping) */}
@@ -2483,6 +2514,129 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
           onClose={() => setEditorSettingsOpen(false)}
         />
       )}
+
+      <KTurtleAssistantDrawer
+        open={assistantOpen}
+        onClose={() => setAssistantOpen(false)}
+        messages={assistantMessages}
+        loading={assistantLoading}
+        theme={theme}
+        onClear={() => {
+          setAssistantMessages([]);
+          clearChatHistory();
+        }}
+        onSend={async (text) => {
+          const userMsg: AssistantMessage = {
+            id: `u_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            role: 'user',
+            text,
+            createdAt: Date.now(),
+          };
+          const nextHistory = [...assistantMessages, userMsg];
+          setAssistantMessages(nextHistory);
+          setAssistantLoading(true);
+
+          const rawReply = await sendAssistantMessage(nextHistory, {
+            filename,
+            code,
+            errorLine: errorState?.line ?? null,
+            errorMessage: errorState?.msg ?? null,
+            savedProjects: savedProjects.map((p) => p.name),
+            canvasWidth: turtleState.canvasWidth,
+            canvasHeight: turtleState.canvasHeight,
+            turtleX: Math.round(turtleState.x),
+            turtleY: Math.round(turtleState.y),
+            direction: Math.round(turtleState.direction),
+            penDown: turtleState.penDown,
+          });
+
+          const { displayText, actions } = parseAssistantReply(rawReply);
+          const appliedLabels: string[] = [];
+          let latestCode = code;
+          let shouldRunWithCode: string | null = null;
+          let shouldCloseDrawerForRun = false;
+
+          const runAction = (act: AssistantAction) => {
+            if (act.type === 'set_code') {
+              latestCode = act.code;
+              updateCode(act.code);
+              setShowEditor(true);
+              if (canvasMode === 'full') setCanvasMode('half');
+              appliedLabels.push('Updated editor');
+            } else if (act.type === 'fix_and_run') {
+              latestCode = act.code;
+              updateCode(act.code);
+              shouldRunWithCode = act.code;
+              shouldCloseDrawerForRun = true;
+              appliedLabels.push('Updated & running');
+            } else if (act.type === 'run') {
+              if (act.code) {
+                latestCode = act.code;
+                updateCode(act.code);
+              }
+              shouldRunWithCode = act.code || latestCode;
+              shouldCloseDrawerForRun = true;
+              appliedLabels.push('Running on canvas');
+            } else if (act.type === 'save_as') {
+              const codeToSave = act.code ?? latestCode;
+              if (act.code) {
+                latestCode = act.code;
+                updateCode(act.code);
+              }
+              const { projects, saved } = upsertProject(savedProjects, act.name, codeToSave, null);
+              setSavedProjects(projects);
+              setActiveProjectId(saved.id);
+              setFilename(saved.name);
+              setDirty(false);
+              pushRecentItem({ name: saved.name, source: 'project', id: saved.id });
+              flashNotice(`Saved "${saved.name}"`);
+              appliedLabels.push(`Saved "${saved.name}"`);
+            } else if (act.type === 'open_project') {
+              const targetLower = act.name.toLowerCase();
+              const proj = savedProjects.find((p) => p.name.toLowerCase() === targetLower);
+              if (proj) {
+                handleOpenSavedProject(proj);
+                appliedLabels.push(`Opened "${proj.name}"`);
+              } else {
+                const ex = TURTLE_EXAMPLES.find((e) => e.name.toLowerCase() === targetLower);
+                if (ex) {
+                  loadExample(ex.name, ex.code);
+                  appliedLabels.push(`Opened "${ex.name}"`);
+                }
+              }
+            } else if (act.type === 'reset_canvas') {
+              handleAbort();
+              getInterpreter().resetWorld();
+              setHadCanvasDrawing(false);
+              setErrorState(null);
+              appliedLabels.push('Canvas reset');
+            } else if (act.type === 'open_canvas') {
+              setCanvasMode((prev) => (prev === 'hidden' ? (showEditor ? 'half' : 'full') : prev));
+              appliedLabels.push('Opened canvas');
+            }
+          };
+
+          for (const act of actions) {
+            runAction(act);
+          }
+
+          const replyMsg: AssistantMessage = {
+            id: `a_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            role: 'assistant',
+            text: displayText,
+            actions: appliedLabels.length > 0 ? appliedLabels : undefined,
+            createdAt: Date.now(),
+          };
+          setAssistantMessages((prev) => [...prev, replyMsg]);
+          setAssistantLoading(false);
+
+          if (shouldRunWithCode !== null) {
+            if (shouldCloseDrawerForRun) setAssistantOpen(false);
+            setCanvasMode((prev) => (prev === 'hidden' ? (showEditor ? 'half' : 'full') : prev));
+            void handleRun(shouldRunWithCode, false);
+          }
+        }}
+      />
 
       {aboutOpen && (
         <div

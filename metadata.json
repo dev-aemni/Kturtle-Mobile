@@ -1,5 +1,5 @@
 {
-  "name": "KTurtle",
+  "name": "KTurtle Mobile",
   "description": "Mobile-ready KTurtle educational programming environment with line-by-line execution, toggleable canvas preview, pan/zoom camera, and native keyboard input.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
