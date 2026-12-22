@@ -102,50 +102,122 @@ export const KTurtleEditor: React.FC<KTurtleEditorProps> = ({
   tabSize = 2,
   fontFamily = 'ibm-plex',
 }) => {
-  const highlightInnerRef = useRef<HTMLDivElement>(null);
+  const highlightInnerRef = useRef<HTMLPreElement>(null);
   const gutterInnerRef = useRef<HTMLDivElement>(null);
   const findInputRef = useRef<HTMLInputElement>(null);
+  const probeTaRef = useRef<HTMLTextAreaElement>(null);
+  const probePreRef = useRef<HTMLPreElement>(null);
   const [findQuery, setFindQuery] = useState('');
   const [replaceQuery, setReplaceQuery] = useState('');
   const [matchIndex, setMatchIndex] = useState(0);
   const lastNavSeqRef = useRef<number>(0);
 
-  // Integer pixel line height guarantees zero cumulative drift between caret and text
-  const lineHeightPx = Math.max(14, Math.round(fontSize * lineSpacing));
+  // Calibrated line height and font size matching what the browser actually renders inside <textarea>
+  // (defeats Android WebView / Samsung system textZoom scaling mismatches between <pre> and <textarea>)
+  const targetLineHeightPx = Math.max(14, Math.round(fontSize * lineSpacing));
+  const [calibrated, setCalibrated] = useState<{ fontSizePx: number; lineHeightPx: number } | null>(
+    null
+  );
+
+  const lineHeightPx = calibrated?.lineHeightPx ?? targetLineHeightPx;
+  const overlayFontSizePx = calibrated?.fontSizePx ?? fontSize;
   const resolvedFont = resolveEditorFont(fontFamily);
   const lines = useMemo(() => code.split('\n'), [code]);
 
   // Exact width for line number gutter based on digit count
   const gutterDigits = Math.max(2, String(lines.length).length);
-  const gutterFontSize = Math.max(9.5, fontSize - 1);
+  const gutterFontSize = Math.max(9.5, overlayFontSizePx - 1);
   const gutterWidthPx = Math.round(gutterDigits * (gutterFontSize * 0.65) + 12);
 
   // Pixel-identical typography & padding shared between <textarea> and highlight layer.
-  // No bold/italic font-weight or font-style changes on token spans so mobile/WebView
-  // font metrics cannot diverge vertically or horizontally.
-  const sharedTextMetrics = useMemo<React.CSSProperties>(
+  const baseTextMetrics = useMemo<React.CSSProperties>(
     () => ({
       fontFamily: resolvedFont,
       fontSize: `${fontSize}px`,
-      lineHeight: `${lineHeightPx}px`,
+      lineHeight: `${targetLineHeightPx}px`,
       fontWeight: 400,
       fontStyle: 'normal',
       letterSpacing: '0px',
       wordSpacing: '0px',
       fontVariantLigatures: 'none',
       fontVariantNumeric: 'normal',
+      fontKerning: 'none',
       tabSize,
       paddingTop: `${PAD_TOP}px`,
       paddingBottom: `${PAD_BOTTOM}px`,
       paddingLeft: `${PAD_X}px`,
       paddingRight: `${PAD_X}px`,
+      margin: 0,
+      border: 0,
       boxSizing: 'border-box',
       whiteSpace: 'pre',
       overflowWrap: 'normal',
       wordBreak: 'normal',
+      WebkitTextSizeAdjust: '100%',
+      textSizeAdjust: '100%',
+      maxHeight: '999999px',
     }),
-    [fontSize, lineHeightPx, resolvedFont, tabSize]
+    [fontSize, targetLineHeightPx, resolvedFont, tabSize]
   );
+
+  const overlayTextMetrics = useMemo<React.CSSProperties>(
+    () => ({
+      ...baseTextMetrics,
+      fontSize: `${overlayFontSizePx}px`,
+      lineHeight: `${lineHeightPx}px`,
+    }),
+    [baseTextMetrics, lineHeightPx, overlayFontSizePx]
+  );
+
+  // Measure actual rendered <textarea> vs <pre> metrics (handles WebView textZoom differences)
+  const calibrateMetrics = useCallback(() => {
+    const pTa = probeTaRef.current;
+    const pPre = probePreRef.current;
+    if (!pTa || !pPre) return;
+
+    const taLineH = pTa.scrollHeight / 10;
+    const preLineH = pPre.scrollHeight / 10;
+    const taWidth = pTa.scrollWidth;
+    const preWidth = pPre.scrollWidth;
+
+    let nextFontSize = fontSize;
+    if (preWidth > 0 && taWidth > 0) {
+      const widthRatio = taWidth / preWidth;
+      if (Math.abs(widthRatio - 1) > 0.02 && widthRatio > 0.5 && widthRatio < 2) {
+        nextFontSize = Number((fontSize * widthRatio).toFixed(2));
+      }
+    }
+    let nextLineH = targetLineHeightPx;
+    if (preLineH > 0 && taLineH > 8 && taLineH < 80) {
+      const lineRatio = taLineH / preLineH;
+      if (Math.abs(lineRatio - 1) > 0.02 && lineRatio > 0.5 && lineRatio < 2) {
+        nextLineH = Number((targetLineHeightPx * lineRatio).toFixed(2));
+      } else if (Math.abs(taLineH - targetLineHeightPx) > 0.4) {
+        nextLineH = Number(taLineH.toFixed(2));
+      }
+    }
+
+    setCalibrated((prev) => {
+      if (
+        prev &&
+        Math.abs(prev.fontSizePx - nextFontSize) < 0.1 &&
+        Math.abs(prev.lineHeightPx - nextLineH) < 0.1
+      ) {
+        return prev;
+      }
+      return { fontSizePx: nextFontSize, lineHeightPx: nextLineH };
+    });
+  }, [fontSize, targetLineHeightPx]);
+
+  useLayoutEffect(() => {
+    calibrateMetrics();
+    const onResize = () => calibrateMetrics();
+    window.addEventListener('resize', onResize);
+    if (document.fonts && document.fonts.ready) {
+      void document.fonts.ready.then(calibrateMetrics);
+    }
+    return () => window.removeEventListener('resize', onResize);
+  }, [calibrateMetrics, fontFamily, tabSize]);
 
   const matches = useMemo(() => {
     if (!findQuery) return [];
@@ -490,15 +562,63 @@ export const KTurtleEditor: React.FC<KTurtleEditorProps> = ({
         )}
 
         <div className="relative flex-1 min-w-0 min-h-0 overflow-hidden">
-          {/* Highlight layer translated by exact -scrollLeft / -scrollTop (zero drift) */}
+          {/* Hidden measurement probes to keep <pre> locked 1:1 with <textarea> on all mobile WebViews */}
+          <div
+            aria-hidden="true"
+            style={{
+              position: 'fixed',
+              left: '-9999px',
+              top: '-9999px',
+              visibility: 'hidden',
+              pointerEvents: 'none',
+              width: '100px',
+              height: '100px',
+              overflow: 'hidden',
+            }}
+          >
+            <textarea
+              ref={probeTaRef}
+              readOnly
+              tabIndex={-1}
+              wrap="off"
+              rows={1}
+              defaultValue={'MMMMMMMMMMMMMMMMMMMM\nM\nM\nM\nM\nM\nM\nM\nM\nM'}
+              style={{
+                ...baseTextMetrics,
+                padding: 0,
+                width: '1px',
+                height: '1px',
+                overflow: 'hidden',
+                resize: 'none',
+                display: 'block',
+                WebkitAppearance: 'none',
+                appearance: 'none',
+              }}
+            />
+            <pre
+              ref={probePreRef}
+              style={{
+                ...baseTextMetrics,
+                padding: 0,
+                width: '1px',
+                height: '1px',
+                overflow: 'hidden',
+                display: 'block',
+              }}
+            >
+              {'MMMMMMMMMMMMMMMMMMMM\nM\nM\nM\nM\nM\nM\nM\nM\nM'}
+            </pre>
+          </div>
+
+          {/* Highlight <pre> translated by exact -scrollLeft / -scrollTop (zero drift) */}
           <div
             aria-hidden="true"
             className="absolute inset-0 overflow-hidden pointer-events-none"
           >
-            <div
+            <pre
               ref={highlightInnerRef}
               style={{
-                ...sharedTextMetrics,
+                ...overlayTextMetrics,
                 minWidth: '100%',
                 width: 'max-content',
                 willChange: 'transform',
@@ -553,7 +673,7 @@ export const KTurtleEditor: React.FC<KTurtleEditorProps> = ({
                   </div>
                 );
               })}
-            </div>
+            </pre>
           </div>
 
           <textarea
@@ -582,10 +702,12 @@ export const KTurtleEditor: React.FC<KTurtleEditorProps> = ({
             enterKeyHint="enter"
             data-editor="true"
             style={{
-              ...sharedTextMetrics,
+              ...baseTextMetrics,
               color: 'transparent',
               WebkitTextFillColor: 'transparent',
               caretColor: theme.caret,
+              WebkitAppearance: 'none',
+              appearance: 'none',
             }}
             className="relative z-10 w-full h-full resize-none border-0 outline-none bg-transparent overflow-auto breeze-scroll block"
             aria-label="Kturtle code editor"

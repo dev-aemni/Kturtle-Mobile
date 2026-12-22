@@ -1,0 +1,51 @@
+<html><head><meta name="viewport" content="width=device-width, initial-scale=1.0" /><title>Create your own commands with “learn”</title><link rel="stylesheet" type="text/css" href="common/kde-default.css"><link rel="stylesheet" type="text/css" href="common/kde-docs.css"><meta name="generator" content="DocBook XSL Stylesheets Vsnapshot"><meta name="keywords" content="KDE, KTurtle, education, language, native, programming, TurtleScript, Logo, turtle"><link rel="home" href="index.html" title="The KTurtle Handbook"><link rel="up" href="reference.html" title="Chapter 4. TurtleScript Programming Reference"><link rel="prev" href="controlling-execution.html" title="Controlling execution"><link rel="next" href="Glossary.html" title="Chapter 5. Glossary"><link rel="copyright" href="ln-id1344.html" title="Legal Notice"><meta http-equiv="Content-Type" content="text/html; charset=UTF-8"><meta name="GENERATOR" content="KDE XSL Stylesheet V1.14 using libxslt"><link rel="stylesheet" href="mobile-docs.css" /></head><body bgcolor="white" text="black" link="#0000FF" vlink="#840084" alink="#0000FF"><div id="content"><div id="header"><div id="header_content"><div id="header_left"><div id="header_right"><img src="common/top-kde.jpg" width="36" height="34"> Create your own commands with <span class="quote">“<span class="quote">learn</span>”</span></div></div></div></div><div class="navCenter"><table class="navigation"><tr><td class="upCell" colspan="3"><a href="index.html">http://docs.kde.org/</a></td></tr><tr><td class="prevCell"><a accesskey="p" href="controlling-execution.html">Prev</a></td><td class="upCell">TurtleScript Programming Reference</td><td class="nextCell"><a accesskey="n" href="Glossary.html">Next</a></td></tr></table></div><div id="contentBody"><div class="sect1"><div class="titlepage"><div><div><h2 class="title" style="clear: both"><a name="learn"></a>Create your own commands with <span class="quote">“<span class="quote">learn</span>”</span></h2></div></div></div><p><strong class="userinput"><code>learn</code></strong><a class="indexterm" name="id3189"></a> is special as it is used to create your own commands. The commands you create can take <a class="glossterm" href="Glossary.html#input-output"><em class="glossterm"><a class="glossterm" href="Glossary.html#input-output" title="input and output of commands">input</a></em></a> and return <a class="glossterm" href="Glossary.html#input-output"><em class="glossterm"><a class="glossterm" href="Glossary.html#input-output" title="input and output of commands">output</a></em></a>. Let us take a look at how a new command is created:
+</p><pre class="screen">
+learn circle $x {
+  repeat 36 {
+    forward $x
+    turnleft 10
+  }
+}
+</pre><p>
+The new command is called <strong class="userinput"><code>circle</code></strong>. <strong class="userinput"><code>circle</code></strong> takes one <a class="glossterm" href="Glossary.html#input-output"><em class="glossterm"><a class="glossterm" href="Glossary.html#input-output" title="input and output of commands">input</a></em></a> argument, to set the size of the circle. <strong class="userinput"><code>circle</code></strong> returns no <a class="glossterm" href="Glossary.html#input-output"><em class="glossterm"><a class="glossterm" href="Glossary.html#input-output" title="input and output of commands">output</a></em></a>. The <strong class="userinput"><code>circle</code></strong> command can now be used like a normal command in the rest of the code. See this example:
+</p><pre class="screen">
+learn circle $X {
+  repeat 36 {
+    forward $X 
+    turnleft 10 
+  }
+}
+
+go 200,200 
+circle 20
+
+go 300,200 
+circle 40  
+</pre><p>
+</p><p>In the next example, a command with a return<a class="indexterm" name="id3202"></a> value is created.
+</p><pre class="screen">
+learn faculty $x {
+  $r = 1
+  for $i = 1 to $x {
+    $r = $r * $i
+  }
+  return $r
+}
+
+print faculty 5
+</pre><p>
+In this example a new command called <strong class="userinput"><code>faculty</code></strong> is created. If the input of this command is <strong class="userinput"><code>5</code></strong> then the output is <strong class="userinput"><code>5*4*3*2*1</code></strong>. By using <strong class="userinput"><code>return</code></strong> the <a class="glossterm" href="Glossary.html#input-output"><em class="glossterm"><a class="glossterm" href="Glossary.html#input-output" title="input and output of commands">output</a></em></a> value is specified and the execution is returned.</p><p>Commands can have more than one <a class="glossterm" href="Glossary.html#input-output"><em class="glossterm"><a class="glossterm" href="Glossary.html#input-output" title="input and output of commands">input</a></em></a>. In the next example, a command that draws a rectangle is created:
+</p><pre class="screen">
+learn box $x, $y {
+  forward $y
+  turnright 90
+  forward $x
+  turnright 90
+  forward $y
+  turnright 90
+  forward $x
+  turnright 90
+}
+</pre><p>
+Now you can run <strong class="userinput"><code>box 50, 100</code></strong> and the turtle will draw a rectangle on the canvas. 
+</p></div></div><div id="footer"><div class="navCenter"><table class="navigation"><tr><td class="prevCell"><a accesskey="p" href="controlling-execution.html">Prev</a></td><td class="upCell"><a accesskey="h" href="index.html">Contents</a></td><td class="nextCell"><a accesskey="n" href="Glossary.html">Next</a></td></tr><tr><td class="prevCell">Controlling execution </td><td class="upCell">TurtleScript Programming Reference</td><td class="nextCell"> Glossary</td></tr><tr><td class="upCell" colspan="3"><a href="index.html">http://docs.kde.org/</a></td></tr></table></div></div></div></body></html>

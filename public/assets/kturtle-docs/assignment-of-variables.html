@@ -1,0 +1,31 @@
+<html><head><meta name="viewport" content="width=device-width, initial-scale=1.0" /><title>Assignment of variables</title><link rel="stylesheet" type="text/css" href="common/kde-default.css"><link rel="stylesheet" type="text/css" href="common/kde-docs.css"><meta name="generator" content="DocBook XSL Stylesheets Vsnapshot"><meta name="keywords" content="KDE, KTurtle, education, language, native, programming, TurtleScript, Logo, turtle"><link rel="home" href="index.html" title="The KTurtle Handbook"><link rel="up" href="reference.html" title="Chapter 4. TurtleScript Programming Reference"><link rel="prev" href="commands.html" title="Commands"><link rel="next" href="controlling-execution.html" title="Controlling execution"><link rel="copyright" href="ln-id1344.html" title="Legal Notice"><meta http-equiv="Content-Type" content="text/html; charset=UTF-8"><meta name="GENERATOR" content="KDE XSL Stylesheet V1.14 using libxslt"><link rel="stylesheet" href="mobile-docs.css" /></head><body bgcolor="white" text="black" link="#0000FF" vlink="#840084" alink="#0000FF"><div id="content"><div id="header"><div id="header_content"><div id="header_left"><div id="header_right"><img src="common/top-kde.jpg" width="36" height="34"> Assignment of variables</div></div></div></div><div class="navCenter"><table class="navigation"><tr><td class="upCell" colspan="3"><a href="index.html">http://docs.kde.org/</a></td></tr><tr><td class="prevCell"><a accesskey="p" href="commands.html">Prev</a></td><td class="upCell">TurtleScript Programming Reference</td><td class="nextCell"><a accesskey="n" href="controlling-execution.html">Next</a></td></tr></table></div><div id="contentBody"><div class="sect1"><div class="titlepage"><div><div><h2 class="title" style="clear: both"><a name="assignment-of-variables"></a>Assignment of variables</h2></div></div></div><p>First we have a look at variables, then we look at assigning values to those variables.
+
+</p><p>Variables are words that start with a <span class="quote">“<span class="quote">$</span>”</span>, in the <a class="link" href="using-kturtle.html#the-editor" title="The Editor">editor</a> they are <em class="glossterm">highlighted</em> with purple.</p><p>Variables can contain any <a class="link" href="reference.html#number" title="Numbers">number</a>, <a class="link" href="reference.html#string" title="Strings">string</a> or <a class="link" href="reference.html#boolean-value" title="Boolean (true/false) values">boolean (true/false) value</a>. Using the assignment, <strong class="userinput"><code>=</code></strong>, a variable is given its content. It will keep that content until the program finishes executing or until the variable is reassigned to something else.</p><p>You can use variables, once assigned, just as if they are their content. For instance in the following piece of TurtleScript:
+</p><pre class="screen">
+$x = 10
+$x = $x / 3
+print $x
+</pre><p>
+First the variable <strong class="userinput"><code>$x</code></strong> is assigned to <strong class="userinput"><code>10</code></strong>. Then <strong class="userinput"><code>$x</code></strong> is reassigned to itself divided by <strong class="userinput"><code>3</code></strong> — this effectively means <strong class="userinput"><code>$x</code></strong> is reassigned to product of <strong class="userinput"><code>10 / 3</code></strong>. Finally <strong class="userinput"><code>$x</code></strong> is printed. In line two and three you see that <strong class="userinput"><code>$x</code></strong> is used as if it is its contents.</p><p>Variables have to be assigned in order to be used. For example:
+</p><pre class="screen">
+print $n
+</pre><p>
+Will result in an error message.</p><p>Please consider the following piece of TurtleScript:
+</p><pre class="screen">
+$a = 2004
+$b = 25
+
+# the next command prints "2029"
+print $a + $b
+backward 30
+# the next command prints "2004 plus 25 equals 2029"
+print $a + " plus " + $b + " equals " + ($a + $b)
+</pre><p>
+In the first two lines the variables <strong class="userinput"><code>$a</code></strong> and <strong class="userinput"><code>$b</code></strong> are set to 2004 and 25. Then in two <strong class="userinput"><code>print</code></strong> commands with a <strong class="userinput"><code>backward 30</code></strong> in between are executed. The comments before the <strong class="userinput"><code>print</code></strong> commands explain what they are doing. The command <strong class="userinput"><code>backward 30</code></strong> is there to make 
+sure every output is on a new line.
+As you see variables can be used just as if their where what they contain, you can use them with any kind of <a class="link" href="operators.html" title="Mathematical, boolean and comparing operators">operators</a> or give them as input when invoking <a class="link" href="commands.html" title="Commands">commands</a>.</p><p>One more example:
+</p><pre class="screen">
+$name = ask "What is your name?"
+print "Hi " + $name + "! Good luck while learning the art of programming..."
+</pre><p>
+Pretty straight forward. Again you can see that the variable <strong class="userinput"><code>$name</code></strong>, treated just like a string.</p><p>When using variables the <a class="link" href="the-inspector.html" title="The Inspector">inspector</a> is very helpful. It shows you the contents of all variables that are currently in use.</p></div></div><div id="footer"><div class="navCenter"><table class="navigation"><tr><td class="prevCell"><a accesskey="p" href="commands.html">Prev</a></td><td class="upCell"><a accesskey="h" href="index.html">Contents</a></td><td class="nextCell"><a accesskey="n" href="controlling-execution.html">Next</a></td></tr><tr><td class="prevCell">Commands </td><td class="upCell">TurtleScript Programming Reference</td><td class="nextCell"> Controlling execution</td></tr><tr><td class="upCell" colspan="3"><a href="index.html">http://docs.kde.org/</a></td></tr></table></div></div></div></body></html>

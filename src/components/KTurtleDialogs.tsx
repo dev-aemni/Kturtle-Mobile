@@ -1,8 +1,12 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
+  ArrowRight,
+  BookOpen,
   Download,
   ExternalLink,
   FolderOpen,
+  Home,
   Pencil,
   RotateCcw,
   Trash2,
@@ -579,9 +583,10 @@ const COMMAND_DOCS: Record<string, string> = {
 
 export const HelpReferenceDialog: React.FC<{
   onClose: () => void;
+  onOpenHandbook?: (page?: string) => void;
   highlightTerm?: string | null;
   darkMode?: boolean;
-}> = ({ onClose, highlightTerm, darkMode = false }) => {
+}> = ({ onClose, onOpenHandbook, highlightTerm, darkMode = false }) => {
   const matchedDoc = highlightTerm
     ? COMMAND_DOCS[highlightTerm.toLowerCase()]
     : undefined;
@@ -680,19 +685,36 @@ export const HelpReferenceDialog: React.FC<{
           </div>
 
           <div
-            className={`pt-2 border-t font-sans ${
+            className={`pt-2 border-t font-sans flex flex-wrap items-center justify-between gap-2 ${
               darkMode ? 'border-[#3d4247]' : 'border-[#e0e2e4]'
             }`}
           >
+            {onOpenHandbook && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenHandbook('commands.html');
+                }}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[3px] border text-[11.5px] font-medium ${
+                  darkMode
+                    ? 'bg-[#1c3d57] border-[#3daee9]/50 text-[#d4edff] hover:bg-[#234d6d]'
+                    : 'bg-[#e3f2fd] border-[#9cc9ea] text-[#154c73] hover:bg-[#d2e9fa]'
+                }`}
+              >
+                <BookOpen className="w-3.5 h-3.5" />
+                <span>Open Offline Handbook</span>
+              </button>
+            )}
             <a
-              href="https://docs.kde.org/stable5/en/kturtle/kturtle/programming-reference.html"
+              href="https://docs.kde.org/stable_kf6/en/kturtle/kturtle/"
               target="_blank"
               rel="noopener noreferrer"
               className={`inline-flex items-center gap-1.5 hover:underline font-medium ${
                 darkMode ? 'text-[#6cb6ff]' : 'text-[#154c73]'
               }`}
             >
-              <span>Open Official KDE TurtleScript Guide</span>
+              <span>Online KDE Guide</span>
               <ExternalLink className="w-3.5 h-3.5" />
             </a>
           </div>
@@ -1225,3 +1247,199 @@ export const EditorSettingsDialog: React.FC<EditorSettingsDialogProps> = ({
     </div>
   );
 };
+
+const HANDBOOK_BASE = '/assets/kturtle-docs/';
+const HANDBOOK_ONLINE_URL = 'https://docs.kde.org/stable_kf6/en/kturtle/kturtle/';
+const HANDBOOK_SECTIONS = [
+  { label: 'Contents', page: 'index.html' },
+  { label: 'Start', page: 'getting-started.html' },
+  { label: 'Commands', page: 'commands.html' },
+  { label: 'Reference', page: 'reference.html' },
+  { label: 'Control', page: 'controlling-execution.html' },
+  { label: 'Learn', page: 'learn.html' },
+  { label: 'Index', page: 'command-index.html' },
+] as const;
+
+export const OfflineHandbookDialog: React.FC<{
+  initialPage?: string;
+  onClose: () => void;
+  darkMode?: boolean;
+}> = ({ initialPage = 'index.html', onClose, darkMode = false }) => {
+  const safeInitial = initialPage.replace(/^\/+/, '') || 'index.html';
+  const iframeRef = useRef<HTMLIFrameElement>(null);
+  const [iframeSrc, setIframeSrc] = useState(`${HANDBOOK_BASE}${safeInitial}`);
+  const [nav, setNav] = useState<{ stack: string[]; index: number }>({
+    stack: [safeInitial],
+    index: 0,
+  });
+  const navigatingRef = useRef(false);
+
+  const currentPage = nav.stack[nav.index] || safeInitial;
+  const activeBaseFile = currentPage.split('#')[0].split('?')[0];
+
+  const navigateTo = (page: string) => {
+    const clean = page.replace(/^\/+/, '') || 'index.html';
+    navigatingRef.current = true;
+    setNav((prev) => {
+      const next = prev.stack.slice(0, prev.index + 1);
+      if (next[next.length - 1] !== clean) {
+        next.push(clean);
+      }
+      return { stack: next, index: next.length - 1 };
+    });
+    setIframeSrc(`${HANDBOOK_BASE}${clean}`);
+  };
+
+  const handleBack = () => {
+    if (nav.index <= 0) return;
+    const targetIdx = nav.index - 1;
+    navigatingRef.current = true;
+    setNav((prev) => ({ ...prev, index: Math.max(0, prev.index - 1) }));
+    setIframeSrc(`${HANDBOOK_BASE}${nav.stack[targetIdx]}`);
+  };
+
+  const handleForward = () => {
+    if (nav.index >= nav.stack.length - 1) return;
+    const targetIdx = nav.index + 1;
+    navigatingRef.current = true;
+    setNav((prev) => ({ ...prev, index: Math.min(prev.stack.length - 1, prev.index + 1) }));
+    setIframeSrc(`${HANDBOOK_BASE}${nav.stack[targetIdx]}`);
+  };
+
+  const handleIframeLoad = () => {
+    if (navigatingRef.current) {
+      navigatingRef.current = false;
+      return;
+    }
+    try {
+      const loc = iframeRef.current?.contentWindow?.location;
+      if (!loc) return;
+      const pathname = loc.pathname || '';
+      if (!pathname.startsWith(HANDBOOK_BASE)) return;
+      const rel = pathname.slice(HANDBOOK_BASE.length) + (loc.hash || '');
+      if (!rel) return;
+      setNav((prev) => {
+        const cur = prev.stack[prev.index];
+        if (cur === rel) return prev;
+        const next = prev.stack.slice(0, prev.index + 1);
+        next.push(rel);
+        return { stack: next, index: next.length - 1 };
+      });
+    } catch {
+      // Ignore cross-origin frame access if user clicked an external hyperlink
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-[9500] bg-black/45 backdrop-blur-[2px] flex items-center justify-center p-2 sm:p-4"
+      onClick={onClose}
+    >
+      <div
+        className={`w-full max-w-[780px] h-[88vh] flex flex-col border rounded-[4px] shadow-2xl overflow-hidden ${
+          darkMode
+            ? 'bg-[#2a2e32] border-[#454b52] text-[#eff0f1]'
+            : 'bg-[#eff0f1] border-[#bfc4c8] text-[#232629]'
+        }`}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="bg-gradient-to-b from-[#3b4650]/95 to-[#2b343d]/95 text-white px-3 py-1.5 text-[12px] font-medium flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <BookOpen className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">Kturtle Handbook (Offline)</span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <a
+              href={HANDBOOK_ONLINE_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 text-[11px] text-white/80 hover:text-white"
+              title="Open online KDE documentation"
+            >
+              <span className="hidden sm:inline">Online</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+            <button type="button" onClick={onClose} aria-label="Close">
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        <div
+          className={`px-2 py-1.5 border-b flex items-center gap-1 overflow-x-auto breeze-scroll shrink-0 ${
+            darkMode ? 'bg-[#232629] border-[#3d4247]' : 'bg-[#eff0f1] border-[#d4d6d8]'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={handleBack}
+            disabled={nav.index <= 0}
+            aria-label="Back"
+            className={`p-1 rounded-[2px] border disabled:opacity-35 shrink-0 ${
+              darkMode
+                ? 'bg-[#2a2e32] border-[#454b52] text-[#eff0f1] hover:bg-[#353a40]'
+                : 'bg-white border-[#c8cdd2] text-[#232629] hover:bg-[#e7ebee]'
+            }`}
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={handleForward}
+            disabled={nav.index >= nav.stack.length - 1}
+            aria-label="Forward"
+            className={`p-1 rounded-[2px] border disabled:opacity-35 shrink-0 ${
+              darkMode
+                ? 'bg-[#2a2e32] border-[#454b52] text-[#eff0f1] hover:bg-[#353a40]'
+                : 'bg-white border-[#c8cdd2] text-[#232629] hover:bg-[#e7ebee]'
+            }`}
+          >
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => navigateTo('index.html')}
+            aria-label="Home"
+            className={`p-1 rounded-[2px] border shrink-0 ${
+              darkMode
+                ? 'bg-[#2a2e32] border-[#454b52] text-[#eff0f1] hover:bg-[#353a40]'
+                : 'bg-white border-[#c8cdd2] text-[#232629] hover:bg-[#e7ebee]'
+            }`}
+          >
+            <Home className="w-3.5 h-3.5" />
+          </button>
+          <div className={`w-px h-4 mx-0.5 shrink-0 ${darkMode ? 'bg-[#454b52]' : 'bg-[#c8cdd2]'}`} />
+          {HANDBOOK_SECTIONS.map((sec) => {
+            const active = activeBaseFile === sec.page;
+            return (
+              <button
+                key={sec.page}
+                type="button"
+                onClick={() => navigateTo(sec.page)}
+                className={`px-2 py-0.5 rounded-[2px] text-[11px] font-medium border shrink-0 whitespace-nowrap ${
+                  active
+                    ? 'bg-[#3daee9] border-[#2980b9] text-white'
+                    : darkMode
+                    ? 'bg-[#2a2e32] border-[#454b52] text-[#d3d7da] hover:bg-[#353a40]'
+                    : 'bg-white border-[#c8cdd2] text-[#232629] hover:bg-[#e7ebee]'
+                }`}
+              >
+                {sec.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <iframe
+          ref={iframeRef}
+          title="Kturtle Offline Handbook"
+          src={iframeSrc}
+          sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+          onLoad={handleIframeLoad}
+          className="w-full flex-1 border-0 bg-white"
+        />
+      </div>
+    </div>
+  );
+};
+

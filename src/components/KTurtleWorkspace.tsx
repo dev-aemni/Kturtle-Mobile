@@ -75,6 +75,7 @@ import {
   DirectionChooserDialog,
   EditorSettingsDialog,
   HelpReferenceDialog,
+  OfflineHandbookDialog,
   SaveAsDialog,
   SavedProjectsDialog,
 } from './KTurtleDialogs';
@@ -443,6 +444,8 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
   const [colorOpen, setColorOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [helpTerm, setHelpTerm] = useState<string | null>(null);
+  const [handbookOpen, setHandbookOpen] = useState(false);
+  const [handbookPage, setHandbookPage] = useState('index.html');
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [editorSettingsOpen, setEditorSettingsOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
@@ -1218,6 +1221,7 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
         else if (directionOpen) setDirectionOpen(false);
         else if (colorOpen) setColorOpen(false);
         else if (helpOpen) setHelpOpen(false);
+        else if (handbookOpen) setHandbookOpen(false);
         else if (editorSettingsOpen) setEditorSettingsOpen(false);
         else if (assistantOpen) setAssistantOpen(false);
         else if (aboutOpen) setAboutOpen(false);
@@ -1344,6 +1348,7 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
     handleRun,
     handleSaveInternal,
     handleUndo,
+    handbookOpen,
     helpOpen,
     openContextHelp,
     openFindBar,
@@ -1664,6 +1669,13 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
           action: () => openContextHelp(cursorWord),
         },
         {
+          label: 'Kturtle Handbook (Offline)',
+          action: () => {
+            setHandbookPage('index.html');
+            setHandbookOpen(true);
+          },
+        },
+        {
           label: 'TurtleScript Reference',
           action: () => {
             setHelpTerm(null);
@@ -1671,8 +1683,8 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
           },
         },
         {
-          label: 'KDE Kturtle Script Guide',
-          href: 'https://docs.kde.org/stable5/en/kturtle/kturtle/programming-reference.html',
+          label: 'KDE Kturtle Script Guide (Online)',
+          href: 'https://docs.kde.org/stable_kf6/en/kturtle/kturtle/',
         },
         { label: 'Keyboard Shortcuts...', action: () => setShortcutsOpen(true) },
         { sep: true },
@@ -1734,9 +1746,9 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
         }}
       >
         <img
-          src={spriteIcon}
+          src="/assets/kturtle/kturtle.png"
           alt="Kturtle"
-          className="w-3.5 h-3.5 object-contain shrink-0"
+          className="w-4 h-4 object-contain shrink-0"
         />
         <span className="font-semibold tracking-[0.01em] truncate">
           {filename}
@@ -2478,7 +2490,19 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
         <HelpReferenceDialog
           highlightTerm={helpTerm}
           darkMode={darkMode}
+          onOpenHandbook={(page) => {
+            setHandbookPage(page || 'index.html');
+            setHandbookOpen(true);
+          }}
           onClose={() => setHelpOpen(false)}
+        />
+      )}
+
+      {handbookOpen && (
+        <OfflineHandbookDialog
+          initialPage={handbookPage}
+          darkMode={darkMode}
+          onClose={() => setHandbookOpen(false)}
         />
       )}
 
@@ -2662,7 +2686,7 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
                 darkMode ? 'bg-[#1b1e20]' : 'bg-[#fcfcfc]'
               }`}
             >
-              <img src={spriteIcon} alt="Kturtle" className="w-12 h-12 object-contain" />
+              <img src="/assets/kturtle/kturtle.png" alt="Kturtle" className="w-14 h-14 object-contain" />
               <div className="font-semibold text-[14px]">Kturtle 26.12</div>
               <div className={darkMode ? 'text-[#a3abb2]' : 'text-[#5a6066]'}>
                 TurtleScript educational programming environment with local saved projects, SVG/PNG/HTML export, customizable shortcuts, and high-DPI pan/zoom canvas.

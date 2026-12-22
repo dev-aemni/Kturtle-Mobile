@@ -288,6 +288,38 @@ jobs:
           )
 
           print("Replaced all Capacitor launcher icons & splash screens with Kturtle-only assets!")
+
+          # 6. Lock Android WebView textZoom to 100 so system font scaling never desyncs editor caret vs highlight text
+          main_activity_candidates = list(pathlib.Path("android/app/src/main/java").rglob("MainActivity.java"))
+          if main_activity_candidates:
+              ma = main_activity_candidates[0]
+              ma_text = ma.read_text(encoding="utf-8")
+              if "setTextZoom(100)" not in ma_text:
+                  import re
+                  pkg_match = re.search(r'package\s+[\w.]+;', ma_text)
+                  pkg_line = pkg_match.group(0) if pkg_match else "package io.kturtle.mobile;"
+                  ma.write_text(
+                      textwrap.dedent(f'''\
+                          {pkg_line}
+
+                          import android.os.Bundle;
+                          import android.webkit.WebSettings;
+                          import com.getcapacitor.BridgeActivity;
+
+                          public class MainActivity extends BridgeActivity {{
+                              @Override
+                              public void onCreate(Bundle savedInstanceState) {{
+                                  super.onCreate(savedInstanceState);
+                                  if (this.bridge != null && this.bridge.getWebView() != null) {{
+                                      WebSettings settings = this.bridge.getWebView().getSettings();
+                                      settings.setTextZoom(100);
+                                  }}
+                              }}
+                          }}
+                      '''),
+                      encoding="utf-8",
+                  )
+                  print(f"Patched {ma} with WebView setTextZoom(100)")
           PY
 
       - name: Make Gradlew Executable
