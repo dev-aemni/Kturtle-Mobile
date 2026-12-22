@@ -1,0 +1,13 @@
+{
+  "appId": "io.kturtle.mobile",
+  "appName": "KTurtle",
+  "webDir": "dist",
+  "backgroundColor": "#eff0f1",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "backgroundColor": "#eff0f1",
+    "allowMixedContent": false
+  }
+}

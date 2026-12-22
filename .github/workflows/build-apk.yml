@@ -1,0 +1,242 @@
+name: Build & Release Android APK
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'Version Name (e.g. 1.0.1 - leave blank to auto-generate semantic X.Y.Z)'
+        required: false
+        default: ''
+      release_title:
+        description: 'Release Title (e.g. TurtleScript Studio - optional)'
+        required: false
+        default: ''
+      custom_notes:
+        description: 'Custom Release Notes / Changelog (optional)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build & Auto-Release APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Determine Version & Tag
+        id: version
+        env:
+          RUN_NUM: ${{ github.run_number }}
+          INPUT_VER: ${{ github.event.inputs.version_name }}
+          INPUT_TITLE: ${{ github.event.inputs.release_title }}
+        run: |
+          DEFAULT_RELEASE_NAME="TurtleScript Studio"
+
+          if [ -n "$INPUT_VER" ]; then
+            CLEAN_VER="${INPUT_VER#v}"
+            TAG="v${CLEAN_VER}"
+            VER_NAME="${CLEAN_VER}"
+          else
+            LATEST_VER=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | awk -F'[v.]' '$2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ && $4 ~ /^[0-9]+$/ { print $2"."$3"."$4; exit }')
+            if [ -z "$LATEST_VER" ]; then
+              VER_NAME="1.0.0"
+            else
+              IFS='.' read -r MAJ MIN PAT <<< "$LATEST_VER"
+              PAT=$((PAT + 1))
+              if [ "$PAT" -ge 10 ]; then
+                PAT=0
+                MIN=$((MIN + 1))
+                if [ "$MIN" -ge 10 ]; then
+                  MIN=0
+                  MAJ=$((MAJ + 1))
+                fi
+              fi
+              VER_NAME="${MAJ}.${MIN}.${PAT}"
+            fi
+            TAG="v${VER_NAME}"
+          fi
+
+          if [ -n "$INPUT_TITLE" ]; then
+            TITLE="$INPUT_TITLE"
+          else
+            TITLE="KTurtle $TAG — $DEFAULT_RELEASE_NAME"
+          fi
+
+          VER_CODE=$((100 + RUN_NUM))
+          echo "ver_name=$VER_NAME" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "title=$TITLE" >> "$GITHUB_OUTPUT"
+          echo "ver_code=$VER_CODE" >> "$GITHUB_OUTPUT"
+          echo "Computed Version: $VER_NAME (Tag: $TAG, Title: $TITLE, Code: $VER_CODE)"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install Dependencies & Build Web App
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --legacy-peer-deps
+          else
+            npm install --legacy-peer-deps
+          fi
+          npm run build
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Configure Keystore
+        run: |
+          mkdir -p "$HOME/.android"
+
+          # Restore debug.keystore from base64 if present, or generate it with keytool
+          if [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore 2>/dev/null || true
+          fi
+
+          if [ ! -f debug.keystore ]; then
+            echo "Generating valid debug.keystore for signing..."
+            keytool -genkey -v -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+          cp debug.keystore "$HOME/.android/debug.keystore"
+          touch .env
+
+      - name: Initialize & Sync Capacitor Android Project
+        env:
+          VER_CODE: ${{ steps.version.outputs.ver_code }}
+          VER_NAME: ${{ steps.version.outputs.ver_name }}
+        run: |
+          npm install --no-save --legacy-peer-deps \
+            @capacitor/core@6 \
+            @capacitor/cli@6 \
+            @capacitor/android@6
+
+          if [ ! -d android ]; then
+            npx cap add android
+          fi
+
+          npx cap sync android
+
+          python3 - <<'PY'
+          import os, re, pathlib
+
+          gradle_file = pathlib.Path("android/app/build.gradle")
+          text = gradle_file.read_text(encoding="utf-8")
+          ver_code = os.environ["VER_CODE"]
+          ver_name = os.environ["VER_NAME"]
+          text = re.sub(r'versionCode\s+\d+', f'versionCode {ver_code}', text, count=1)
+          text = re.sub(r'versionName\s+"[^"]*"', f'versionName "{ver_name}"', text, count=1)
+          gradle_file.write_text(text, encoding="utf-8")
+          print(f"Patched build.gradle with versionCode={ver_code}, versionName={ver_name}")
+          PY
+
+          # Apply KTurtle launcher icon if present
+          ICON_SRC="public/assets/kturtle/kturtle.png"
+          if [ -f "$ICON_SRC" ]; then
+            rm -rf android/app/src/main/res/mipmap-anydpi-v26
+            for dir in android/app/src/main/res/mipmap-*; do
+              if [ -d "$dir" ]; then
+                cp "$ICON_SRC" "$dir/ic_launcher.png"
+                cp "$ICON_SRC" "$dir/ic_launcher_round.png"
+                cp "$ICON_SRC" "$dir/ic_launcher_foreground.png"
+              fi
+            done
+            echo "Applied KTurtle launcher icon from $ICON_SRC"
+          fi
+
+      - name: Make Gradlew Executable
+        working-directory: android
+        run: |
+          if [ -f gradlew ]; then
+            chmod +x gradlew
+          else
+            gradle wrapper
+            chmod +x gradlew
+          fi
+
+      - name: Build Debug APK
+        working-directory: android
+        run: |
+          ./gradlew assembleDebug \
+            -PversionCode=${{ steps.version.outputs.ver_code }} \
+            -PversionName=${{ steps.version.outputs.ver_name }} \
+            --no-daemon \
+            --stacktrace
+
+      - name: Prepare Release APK Artifact
+        run: |
+          TAG="${{ steps.version.outputs.tag }}"
+          APK_SRC="android/app/build/outputs/apk/debug/app-debug.apk"
+          APK_DEST="android/app/build/outputs/apk/debug/KTurtle-${TAG}.apk"
+
+          if [ -f "$APK_SRC" ]; then
+            cp "$APK_SRC" "$APK_DEST"
+            echo "Prepared release binary: $APK_DEST"
+          else
+            echo "Error: Output APK not found at $APK_SRC"
+            exit 1
+          fi
+
+      - name: Upload APK as Workflow Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: KTurtle-${{ steps.version.outputs.tag }}
+          path: android/app/build/outputs/apk/debug/KTurtle-*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Create GitHub Release and Push Tag
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: ${{ steps.version.outputs.title }}
+          body: |
+            ### 🐢 KTurtle Android Release ${{ steps.version.outputs.tag }}
+
+            ${{ github.event.inputs.custom_notes || 'Automated release built and packaged directly via GitHub Actions.' }}
+
+            ---
+            #### 📦 Download & Install:
+            - **Binary:** [`KTurtle-${{ steps.version.outputs.tag }}.apk`](https://github.com/${{ github.repository }}/releases/download/${{ steps.version.outputs.tag }}/KTurtle-${{ steps.version.outputs.tag }}.apk)
+            - **Version:** `${{ steps.version.outputs.ver_name }}` (Build code: `${{ steps.version.outputs.ver_code }}`)
+            - **Date:** ${{ github.event.head_commit.timestamp || 'Auto-generated' }}
+
+            #### ✨ Key Features:
+            - **KTurtle 26.12 TurtleScript Engine** with line-by-line execution, step mode, functions, math, and shape commands
+            - **Mobile-First High-DPI Canvas** with pan, pinch-zoom, Center Camera, and full-screen/half-screen split rules
+            - **Full KTurtle Menus & Customizable Shortcuts** including Find/Replace, Overwrite Mode, Sprite Switcher, Context Help, and Breeze Light/Dark themes
+            - **Built-In Examples & Local Saved Projects** with `.turtle`, PNG, SVG, and highlighted HTML export
+            - **Persistent Workspace State** that restores code, layout, and preferences across restarts
+          files: android/app/build/outputs/apk/debug/KTurtle-*.apk
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
