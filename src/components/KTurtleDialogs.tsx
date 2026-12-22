@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -20,8 +20,12 @@ import {
   ShortcutMap,
 } from '../kturtle/shortcuts';
 import {
+  APP_FONT_MAX,
+  APP_FONT_MIN,
+  APP_FONT_PRESETS,
   EDITOR_FONT_OPTIONS,
   EditorFontFamily,
+  fontScalePercent,
   getTheme,
   KTurtleTheme,
   resolveEditorFont,
@@ -1053,19 +1057,21 @@ export const EditorSettingsDialog: React.FC<EditorSettingsDialogProps> = ({
             </div>
           </div>
 
-          {/* Font Size */}
+          {/* Font Size / App Zoom Scale */}
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span className="text-[10.5px] font-semibold uppercase tracking-wide" style={{ color: t.mutedText }}>
-                Font Size
+                Font Size &amp; App Scale
               </span>
-              <span className="kturtle-mono font-semibold text-[11px]">{fontSize}px</span>
+              <span className="kturtle-mono font-semibold text-[11px]">
+                {fontSize}px · {fontScalePercent(fontSize)}%
+              </span>
             </div>
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => onFontSizeChange(Math.max(10, fontSize - 1))}
-                className="w-7 h-7 rounded-[2px] border font-semibold text-[14px] flex items-center justify-center"
+                onClick={() => onFontSizeChange(Math.max(APP_FONT_MIN, fontSize - 1))}
+                className="min-w-[28px] min-h-[28px] rounded-[2px] border font-semibold text-[14px] flex items-center justify-center"
                 style={{ backgroundColor: t.buttonBg, borderColor: t.border, color: t.text }}
                 aria-label="Decrease font size"
               >
@@ -1073,8 +1079,8 @@ export const EditorSettingsDialog: React.FC<EditorSettingsDialogProps> = ({
               </button>
               <input
                 type="range"
-                min={10}
-                max={22}
+                min={APP_FONT_MIN}
+                max={APP_FONT_MAX}
                 step={1}
                 value={fontSize}
                 onChange={(e) => onFontSizeChange(Number(e.target.value))}
@@ -1083,14 +1089,38 @@ export const EditorSettingsDialog: React.FC<EditorSettingsDialogProps> = ({
               />
               <button
                 type="button"
-                onClick={() => onFontSizeChange(Math.min(22, fontSize + 1))}
-                className="w-7 h-7 rounded-[2px] border font-semibold text-[14px] flex items-center justify-center"
+                onClick={() => onFontSizeChange(Math.min(APP_FONT_MAX, fontSize + 1))}
+                className="min-w-[28px] min-h-[28px] rounded-[2px] border font-semibold text-[14px] flex items-center justify-center"
                 style={{ backgroundColor: t.buttonBg, borderColor: t.border, color: t.text }}
                 aria-label="Increase font size"
               >
                 +
               </button>
             </div>
+            <div className="grid grid-cols-3 sm:grid-cols-5 gap-1">
+              {APP_FONT_PRESETS.map((preset) => {
+                const active = fontSize === preset.size;
+                return (
+                  <button
+                    key={preset.size}
+                    type="button"
+                    onClick={() => onFontSizeChange(preset.size)}
+                    className="px-1.5 py-1 rounded-[2px] border text-[10.5px] leading-tight text-center transition-colors"
+                    style={{
+                      backgroundColor: active ? t.accentSoft : t.barBg,
+                      borderColor: active ? t.accent : t.border,
+                      color: active ? (t.isDark ? t.text : t.accentText) : t.text,
+                    }}
+                  >
+                    <div className="font-semibold kturtle-mono">{preset.size}px</div>
+                    <div className="opacity-75 text-[10px]">{preset.label}</div>
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-[10px] leading-snug" style={{ color: t.mutedText }}>
+              Acts as the app zoom scale across menus, editor, dialogs, assistant, and offline handbook.
+            </p>
           </div>
 
           {/* Font Family */}
@@ -1262,9 +1292,10 @@ const HANDBOOK_SECTIONS = [
 
 export const OfflineHandbookDialog: React.FC<{
   initialPage?: string;
+  fontScale?: number;
   onClose: () => void;
   darkMode?: boolean;
-}> = ({ initialPage = 'index.html', onClose, darkMode = false }) => {
+}> = ({ initialPage = 'index.html', fontScale = 1, onClose, darkMode = false }) => {
   const safeInitial = initialPage.replace(/^\/+/, '') || 'index.html';
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const [iframeSrc, setIframeSrc] = useState(`${HANDBOOK_BASE}${safeInitial}`);
@@ -1306,7 +1337,23 @@ export const OfflineHandbookDialog: React.FC<{
     setIframeSrc(`${HANDBOOK_BASE}${nav.stack[targetIdx]}`);
   };
 
+  const applyHandbookScale = () => {
+    try {
+      const doc = iframeRef.current?.contentDocument;
+      if (!doc?.body) return;
+      const basePx = Math.max(10, Math.round(14 * fontScale));
+      doc.body.style.setProperty('font-size', `${basePx}px`, 'important');
+    } catch {
+      // Ignore cross-origin frame access if user clicked an external hyperlink
+    }
+  };
+
+  useEffect(() => {
+    applyHandbookScale();
+  }, [fontScale]);
+
   const handleIframeLoad = () => {
+    applyHandbookScale();
     if (navigatingRef.current) {
       navigatingRef.current = false;
       return;

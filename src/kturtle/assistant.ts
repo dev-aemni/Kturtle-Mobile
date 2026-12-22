@@ -142,21 +142,65 @@ export function parseAssistantReply(raw: string): {
   };
 }
 
+interface NativeAssistantBridge {
+  chat: (options: {
+    messages: { role: 'user' | 'assistant'; content: string }[];
+    workspace: AssistantWorkspaceSnapshot;
+  }) => Promise<{ reply?: unknown }>;
+}
+
+function getNativeAssistant(): NativeAssistantBridge | null {
+  try {
+    const cap = (
+      window as unknown as {
+        Capacitor?: {
+          isNativePlatform?: () => boolean;
+          Plugins?: { KturtleAssistant?: NativeAssistantBridge };
+        };
+      }
+    ).Capacitor;
+    if (cap?.isNativePlatform?.() && typeof cap.Plugins?.KturtleAssistant?.chat === 'function') {
+      return cap.Plugins.KturtleAssistant;
+    }
+  } catch {
+    // Ignore bridge detection errors
+  }
+  return null;
+}
+
 export async function sendAssistantMessage(
   history: AssistantMessage[],
   workspace: AssistantWorkspaceSnapshot
 ): Promise<string> {
   const baseUrl = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/+$/, '') || '';
+  const payload = {
+    messages: history.slice(-16).map((m) => ({ role: m.role, content: m.text })),
+    workspace,
+  };
+
+  // On Android APK without a configured remote backend URL, use the native BuildConfig bridge
+  if (!baseUrl) {
+    const nativeAssistant = getNativeAssistant();
+    if (nativeAssistant) {
+      try {
+        const data = await nativeAssistant.chat(payload);
+        if (data && typeof data.reply === 'string' && data.reply.trim()) {
+          return data.reply;
+        }
+        return 'Couldn’t get a response right now. Please try again in a moment.';
+      } catch {
+        return 'Couldn’t reach the assistant right now. Please try again in a moment.';
+      }
+    }
+  }
+
   const endpoint = `${baseUrl}/api/chat`;
 
   try {
     const res = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        messages: history.slice(-16).map((m) => ({ role: m.role, content: m.text })),
-        workspace,
-      }),
+      body: JSON.stringify(payload),
     });
 
     const data = (await res.json().catch(() => null)) as { reply?: unknown } | null;

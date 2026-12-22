@@ -146,7 +146,7 @@ export const PannableCanvas: React.FC<PannableCanvasProps> = ({
     >
       {/* Ultra-compact Canvas Header */}
       <div
-        className="h-[24px] shrink-0 border-b px-1.5 flex items-center justify-between gap-1 text-[11px]"
+        className="min-h-[24px] py-0.5 shrink-0 border-b px-1.5 flex items-center justify-between gap-1 text-[11px]"
         style={{
           backgroundColor: activeTheme.barBg,
           borderColor: activeTheme.barBorder,
@@ -169,7 +169,7 @@ export const PannableCanvas: React.FC<PannableCanvasProps> = ({
           <button
             type="button"
             onClick={() => setZoom((z) => Number(Math.max(MIN_ZOOM, z - 0.25).toFixed(2)))}
-            className="h-[20px] w-[20px] flex items-center justify-center rounded-[2px] hover:opacity-80"
+            className="min-h-[20px] min-w-[20px] flex items-center justify-center rounded-[2px] hover:opacity-80"
             style={{ color: activeTheme.mutedText }}
             title="Zoom out"
             aria-label="Zoom out"
@@ -178,7 +178,7 @@ export const PannableCanvas: React.FC<PannableCanvasProps> = ({
           </button>
 
           <span
-            className="text-[10px] kturtle-mono w-[32px] text-center select-none"
+            className="text-[10px] kturtle-mono min-w-[34px] text-center select-none"
             style={{ color: activeTheme.mutedText }}
           >
             {Math.round(zoom * 100)}%
@@ -187,7 +187,7 @@ export const PannableCanvas: React.FC<PannableCanvasProps> = ({
           <button
             type="button"
             onClick={() => setZoom((z) => Number(Math.min(MAX_ZOOM, z + 0.25).toFixed(2)))}
-            className="h-[20px] w-[20px] flex items-center justify-center rounded-[2px] hover:opacity-80"
+            className="min-h-[20px] min-w-[20px] flex items-center justify-center rounded-[2px] hover:opacity-80"
             style={{ color: activeTheme.mutedText }}
             title="Zoom in"
             aria-label="Zoom in"
@@ -203,7 +203,7 @@ export const PannableCanvas: React.FC<PannableCanvasProps> = ({
           <button
             type="button"
             onClick={fitToView}
-            className="h-[20px] px-1.5 flex items-center gap-1 rounded-[2px] hover:opacity-85 text-[10.5px] font-medium whitespace-nowrap"
+            className="min-h-[20px] px-1.5 py-0.5 flex items-center gap-1 rounded-[2px] hover:opacity-85 text-[10.5px] font-medium whitespace-nowrap"
             style={{ color: activeTheme.text }}
             title="Center Camera"
             aria-label="Center Camera"
@@ -215,7 +215,7 @@ export const PannableCanvas: React.FC<PannableCanvasProps> = ({
           <button
             type="button"
             onClick={() => onModeChange(isFull ? 'half' : 'full')}
-            className="h-[20px] w-[20px] flex items-center justify-center rounded-[2px] hover:opacity-80"
+            className="min-h-[20px] min-w-[20px] flex items-center justify-center rounded-[2px] hover:opacity-80"
             style={{ color: activeTheme.mutedText }}
             title={isFull ? 'Exit Full Screen' : 'Full Screen Canvas'}
             aria-label={isFull ? 'Exit Full Screen' : 'Full Screen Canvas'}
@@ -226,7 +226,7 @@ export const PannableCanvas: React.FC<PannableCanvasProps> = ({
           <button
             type="button"
             onClick={() => onModeChange('hidden')}
-            className="h-[20px] w-[20px] flex items-center justify-center rounded-[2px] hover:opacity-80"
+            className="min-h-[20px] min-w-[20px] flex items-center justify-center rounded-[2px] hover:opacity-80"
             style={{ color: activeTheme.mutedText }}
             title="Hide Canvas"
             aria-label="Hide Canvas"

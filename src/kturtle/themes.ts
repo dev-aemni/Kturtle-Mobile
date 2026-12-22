@@ -103,6 +103,30 @@ export function resolveEditorFont(family: EditorFontFamily): string {
   );
 }
 
+export const APP_FONT_MIN = 9;
+export const APP_FONT_MAX = 24;
+export const APP_FONT_DEFAULT = 12;
+
+export const APP_FONT_PRESETS: { size: number; label: string }[] = [
+  { size: 9, label: '75%' },
+  { size: 10, label: '83%' },
+  { size: 11, label: '92%' },
+  { size: 12, label: '100%' },
+  { size: 14, label: '117%' },
+  { size: 16, label: '133%' },
+  { size: 18, label: '150%' },
+  { size: 21, label: '175%' },
+  { size: 24, label: '200%' },
+];
+
+export function clampAppFontSize(raw: number): number {
+  return Math.max(APP_FONT_MIN, Math.min(APP_FONT_MAX, Math.round(raw)));
+}
+
+export function fontScalePercent(size: number): number {
+  return Math.round((clampAppFontSize(size) / APP_FONT_DEFAULT) * 100);
+}
+
 export const THEMES: KTurtleTheme[] = [
   {
     id: 'breeze-light',

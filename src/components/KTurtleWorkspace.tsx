@@ -51,7 +51,13 @@ import {
   ShortcutMap,
 } from '../kturtle/shortcuts';
 import {
+  APP_FONT_DEFAULT,
+  APP_FONT_MAX,
+  APP_FONT_MIN,
+  APP_FONT_PRESETS,
+  clampAppFontSize,
   EditorFontFamily,
+  fontScalePercent,
   getTheme,
   normalizeThemeId,
   ThemeId,
@@ -384,8 +390,8 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
   const darkMode = theme.isDark;
   const [editorFontSize, setEditorFontSize] = useState<number>(
     typeof snap?.editorFontSize === 'number'
-      ? Math.max(10, Math.min(22, Math.round(snap.editorFontSize)))
-      : 12
+      ? clampAppFontSize(snap.editorFontSize)
+      : APP_FONT_DEFAULT
   );
   const [editorLineSpacing, setEditorLineSpacing] = useState<number>(
     snap?.editorLineSpacing === 1.35 || snap?.editorLineSpacing === 1.7
@@ -500,6 +506,11 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
   }, [darkMode]);
+
+  useEffect(() => {
+    const scale = clampAppFontSize(editorFontSize) / APP_FONT_DEFAULT;
+    document.documentElement.style.setProperty('--ui-scale', String(scale));
+  }, [editorFontSize]);
 
   useEffect(() => {
     speedRef.current = speed;
@@ -1232,17 +1243,17 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
       if ((e.ctrlKey || e.metaKey) && !e.altKey) {
         if (e.key === '=' || e.key === '+') {
           e.preventDefault();
-          setEditorFontSize((s) => Math.min(22, s + 1));
+          setEditorFontSize((s) => Math.min(APP_FONT_MAX, s + 1));
           return;
         }
         if (e.key === '-') {
           e.preventDefault();
-          setEditorFontSize((s) => Math.max(10, s - 1));
+          setEditorFontSize((s) => Math.max(APP_FONT_MIN, s - 1));
           return;
         }
         if (e.key === '0') {
           e.preventDefault();
-          setEditorFontSize(12);
+          setEditorFontSize(APP_FONT_DEFAULT);
           return;
         }
       }
@@ -1612,23 +1623,28 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
           })),
         },
         {
-          label: 'Font Size',
+          label: `Font Size (${fontScalePercent(editorFontSize)}%)`,
           submenu: [
             {
-              label: `Increase (${Math.min(22, editorFontSize + 1)}px)`,
+              label: `Increase (${Math.min(APP_FONT_MAX, editorFontSize + 1)}px)`,
               shortcut: 'Ctrl+=',
-              action: () => setEditorFontSize((s) => Math.min(22, s + 1)),
+              action: () => setEditorFontSize((s) => Math.min(APP_FONT_MAX, s + 1)),
             },
             {
-              label: `Decrease (${Math.max(10, editorFontSize - 1)}px)`,
+              label: `Decrease (${Math.max(APP_FONT_MIN, editorFontSize - 1)}px)`,
               shortcut: 'Ctrl+-',
-              action: () => setEditorFontSize((s) => Math.max(10, s - 1)),
+              action: () => setEditorFontSize((s) => Math.max(APP_FONT_MIN, s - 1)),
             },
             {
-              label: 'Reset to 12px',
+              label: 'Reset to 12px (100%)',
               shortcut: 'Ctrl+0',
-              action: () => setEditorFontSize(12),
+              action: () => setEditorFontSize(APP_FONT_DEFAULT),
             },
+            { sep: true },
+            ...APP_FONT_PRESETS.map((preset) => ({
+              label: `${editorFontSize === preset.size ? '● ' : '   '}${preset.size}px (${preset.label})`,
+              action: () => setEditorFontSize(preset.size),
+            })),
           ],
         },
         { sep: true },
@@ -1735,7 +1751,7 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
 
       {/* Refined frosted-glass top bar (no fake minimize/maximize buttons) */}
       <div
-        className="relative h-[24px] shrink-0 backdrop-blur-md border-b flex items-center justify-center px-8 text-[11px] select-none gap-1.5"
+        className="relative min-h-[24px] py-0.5 shrink-0 backdrop-blur-md border-b flex items-center justify-center px-8 text-[11px] select-none gap-1.5"
         style={{
           background: `linear-gradient(to bottom, ${theme.titleFrom}, ${theme.titleTo})`,
           borderColor: theme.titleBorder,
@@ -1767,7 +1783,7 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
 
       {/* Compact KTurtle Menu Bar (fixed popover rendered outside to prevent overflow clipping) */}
       <div
-        className="relative h-[23px] shrink-0 backdrop-blur-sm border-b flex items-center px-0.5 text-[11px] overflow-x-auto breeze-scroll"
+        className="relative min-h-[23px] py-0.5 shrink-0 backdrop-blur-sm border-b flex items-center px-0.5 text-[11px] overflow-x-auto breeze-scroll"
         style={{
           backgroundColor: theme.barBg,
           borderColor: theme.barBorder,
@@ -1821,7 +1837,7 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
 
       {/* Single-row Compact Toolbar */}
       <div
-        className="shrink-0 h-[32px] border-b flex items-center gap-0.5 px-1.5 text-[11px] overflow-x-auto breeze-scroll"
+        className="shrink-0 min-h-[32px] py-1 border-b flex items-center gap-0.5 px-1.5 text-[11px] overflow-x-auto breeze-scroll"
         style={{
           backgroundColor: theme.barBg,
           borderColor: theme.barBorder,
@@ -2034,7 +2050,7 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
       {/* Slim collapsible Console command strip */}
       {showConsoleBar && (
         <div
-          className={`shrink-0 h-[29px] border-b px-1.5 flex items-center gap-1 text-[11px] ${
+          className={`shrink-0 min-h-[29px] py-1 border-b px-1.5 flex items-center gap-1 text-[11px] ${
             darkMode
               ? 'bg-[#232629] border-[#3d4247]'
               : 'bg-[#e9ebed] border-[#cfd3d6]'
@@ -2045,7 +2061,7 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
             Console:
           </span>
           <div
-            className={`relative flex-1 flex items-center border focus-within:border-[#3daee9] rounded-[2px] h-[21px] ${
+            className={`relative flex-1 flex items-center border focus-within:border-[#3daee9] rounded-[2px] min-h-[22px] py-0.5 ${
               darkMode ? 'bg-[#1b1e20] border-[#454b52]' : 'bg-white border-[#bfc4c8]'
             }`}
           >
@@ -2157,7 +2173,7 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
             }
           >
             <div
-              className={`h-[22px] shrink-0 border-b px-1.5 flex items-center justify-between text-[11px] ${paneHeader}`}
+              className={`min-h-[22px] py-0.5 shrink-0 border-b px-1.5 flex items-center justify-between text-[11px] ${paneHeader}`}
             >
               <span className="font-medium">Editor</span>
               <button
@@ -2228,7 +2244,7 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
             className={`flex flex-col lg:w-[230px] xl:w-[255px] h-[34%] lg:h-full shrink-0 border rounded-[2px] overflow-hidden ${paneSurface}`}
           >
             <div
-              className={`h-[22px] shrink-0 border-b px-1.5 flex items-center justify-between text-[11px] ${paneHeader}`}
+              className={`min-h-[22px] py-0.5 shrink-0 border-b px-1.5 flex items-center justify-between text-[11px] ${paneHeader}`}
             >
               <span className="font-medium">Inspector</span>
               <button
@@ -2403,7 +2419,7 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
 
       {/* Ultra-compact KTurtle Status Bar */}
       <footer
-        className="h-[18px] shrink-0 border-t px-2 flex items-center justify-between gap-2 text-[10px] select-none overflow-hidden"
+        className="min-h-[18px] py-0.5 shrink-0 border-t px-2 flex items-center justify-between gap-2 text-[10px] select-none overflow-hidden"
         style={{
           backgroundColor: theme.barBg,
           borderColor: theme.barBorder,
@@ -2501,6 +2517,7 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
       {handbookOpen && (
         <OfflineHandbookDialog
           initialPage={handbookPage}
+          fontScale={editorFontSize / APP_FONT_DEFAULT}
           darkMode={darkMode}
           onClose={() => setHandbookOpen(false)}
         />
