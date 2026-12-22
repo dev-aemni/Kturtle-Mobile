@@ -156,24 +156,23 @@ jobs:
           print(f"Patched build.gradle with versionCode={ver_code}, versionName={ver_name}")
           PY
 
+          # Ensure Pillow (PIL) is available before generating KTurtle icons & splash screens
+          if ! python3 -c "from PIL import Image" 2>/dev/null; then
+            python3 -m pip install --break-system-packages pillow || \
+            (sudo apt-get update -qq && sudo apt-get install -y -qq python3-pil)
+          fi
+
           # Replace ALL Capacitor default blue icons & splash screens with KTurtle-only assets
           python3 - <<'PY'
-          import os, pathlib, subprocess, sys
+          import os, pathlib, sys, textwrap
+          from PIL import Image
 
           icon_src = pathlib.Path("public/assets/kturtle/kturtle.png")
           if not icon_src.exists():
               print("WARNING: public/assets/kturtle/kturtle.png not found")
               sys.exit(0)
 
-          try:
-              from PIL import Image
-          except ImportError:
-              subprocess.run(
-                  [sys.executable, "-m", "pip", "install", "--quiet", "--break-system-packages", "pillow"],
-                  check=False,
-              )
-              from PIL import Image
-
+          resample_mode = getattr(Image, "Resampling", Image).LANCZOS
           res = pathlib.Path("android/app/src/main/res")
           bg_hex = (239, 240, 241, 255)  # #eff0f1
 
@@ -183,7 +182,7 @@ jobs:
               bg = (0, 0, 0, 0) if transparent else bg_hex
               canvas = Image.new("RGBA", (size, size), bg)
               inner = max(1, int(round(size * scale)))
-              fg = src_img.resize((inner, inner), Image.Resampling.LANCZOS)
+              fg = src_img.resize((inner, inner), resample_mode)
               offset = ((size - inner) // 2, (size - inner) // 2)
               canvas.alpha_composite(fg, offset)
               return canvas
@@ -191,7 +190,7 @@ jobs:
           def make_splash(w: int, h: int) -> Image.Image:
               canvas = Image.new("RGBA", (w, h), bg_hex)
               icon_size = max(96, int(round(min(w, h) * 0.28)))
-              fg = src_img.resize((icon_size, icon_size), Image.Resampling.LANCZOS)
+              fg = src_img.resize((icon_size, icon_size), resample_mode)
               offset = ((w - icon_size) // 2, (h - icon_size) // 2)
               canvas.alpha_composite(fg, offset)
               return canvas.convert("RGB")
@@ -212,7 +211,6 @@ jobs:
               make_square_icon(fg_sz, scale=0.58, transparent=True).save(d / "ic_launcher_foreground.png")
 
           # 2. Adaptive icon XMLs using KTurtle foreground on #eff0f1 background (never Capacitor blue)
-          import textwrap
           anydpi = res / "mipmap-anydpi-v26"
           anydpi.mkdir(parents=True, exist_ok=True)
           adaptive_xml = textwrap.dedent('''\
