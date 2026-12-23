@@ -142,12 +142,154 @@ export function renameProject(
   return next;
 }
 
-export function exportTurtleFile(name: string, code: string): void {
-  const blob = new Blob([code], { type: 'text/plain;charset=utf-8' });
+interface NativeFilesBridge {
+  saveFile: (options: {
+    filename: string;
+    mimeType: string;
+    base64: string;
+  }) => Promise<{ ok?: boolean; path?: string; error?: string }>;
+}
+
+function getNativeFilesBridge(): NativeFilesBridge | null {
+  try {
+    const cap = (
+      window as unknown as {
+        Capacitor?: {
+          isNativePlatform?: () => boolean;
+          Plugins?: { KturtleFiles?: NativeFilesBridge };
+        };
+      }
+    ).Capacitor;
+    if (cap?.isNativePlatform?.() && typeof cap.Plugins?.KturtleFiles?.saveFile === 'function') {
+      return cap.Plugins.KturtleFiles;
+    }
+  } catch {
+    // Ignore bridge detection errors
+  }
+  return null;
+}
+
+export function sanitizeExportFilename(raw: string, ext: string): string {
+  const cleaned = raw.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').trim() || 'untitled';
+  const normalizedExt = ext.startsWith('.') ? ext : `.${ext}`;
+  return cleaned.toLowerCase().endsWith(normalizedExt.toLowerCase())
+    ? cleaned
+    : `${cleaned}${normalizedExt}`;
+}
+
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const idx = result.indexOf(',');
+      resolve(idx !== -1 ? result.slice(idx + 1) : result);
+    };
+    reader.onerror = () => reject(new Error('Failed to encode file'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+export interface DownloadResult {
+  ok: boolean;
+  filename: string;
+  location?: string;
+}
+
+function triggerWebBlobDownload(blob: Blob, safeName: string): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = name.endsWith('.turtle') ? name : `${name}.turtle`;
+  a.download = safeName;
+  a.rel = 'noopener';
+  a.style.display = 'none';
+  document.body.appendChild(a);
   a.click();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => {
+    if (a.parentNode) a.parentNode.removeChild(a);
+    URL.revokeObjectURL(url);
+  }, 1500);
+}
+
+export async function downloadAppFile(
+  rawFilename: string,
+  ext: string,
+  content: string | Blob,
+  mimeType: string
+): Promise<DownloadResult> {
+  const safeName = sanitizeExportFilename(rawFilename, ext);
+  const blob =
+    content instanceof Blob ? content : new Blob([content], { type: mimeType });
+
+  const nativeFiles = getNativeFilesBridge();
+  if (nativeFiles) {
+    try {
+      const base64 = await blobToBase64(blob);
+      const res = await nativeFiles.saveFile({
+        filename: safeName,
+        mimeType,
+        base64,
+      });
+      if (res?.ok) {
+        return { ok: true, filename: safeName, location: res.path || `Downloads/Kturtle/${safeName}` };
+      }
+      return { ok: false, filename: safeName };
+    } catch {
+      return { ok: false, filename: safeName };
+    }
+  }
+
+  try {
+    triggerWebBlobDownload(blob, safeName);
+    return { ok: true, filename: safeName };
+  } catch {
+    return { ok: false, filename: safeName };
+  }
+}
+
+export async function downloadDataUrl(
+  rawFilename: string,
+  ext: string,
+  dataUrl: string,
+  mimeType: string
+): Promise<DownloadResult> {
+  const safeName = sanitizeExportFilename(rawFilename, ext);
+  const nativeFiles = getNativeFilesBridge();
+  if (nativeFiles) {
+    try {
+      const idx = dataUrl.indexOf(',');
+      const base64 = idx !== -1 ? dataUrl.slice(idx + 1) : dataUrl;
+      const res = await nativeFiles.saveFile({
+        filename: safeName,
+        mimeType,
+        base64,
+      });
+      if (res?.ok) {
+        return { ok: true, filename: safeName, location: res.path || `Downloads/Kturtle/${safeName}` };
+      }
+      return { ok: false, filename: safeName };
+    } catch {
+      return { ok: false, filename: safeName };
+    }
+  }
+
+  try {
+    const a = document.createElement('a');
+    a.href = dataUrl;
+    a.download = safeName;
+    a.rel = 'noopener';
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    window.setTimeout(() => {
+      if (a.parentNode) a.parentNode.removeChild(a);
+    }, 500);
+    return { ok: true, filename: safeName };
+  } catch {
+    return { ok: false, filename: safeName };
+  }
+}
+
+export function exportTurtleFile(name: string, code: string): Promise<DownloadResult> {
+  return downloadAppFile(name, '.turtle', code, 'text/plain;charset=utf-8');
 }

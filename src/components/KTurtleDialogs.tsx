@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowRight,
   BookOpen,
+  Check,
   Download,
   ExternalLink,
   FolderOpen,
@@ -39,7 +40,7 @@ interface ProjectsDialogProps {
   onOpen: (proj: SavedProject) => void;
   onDelete: (id: string) => void;
   onRename: (id: string, name: string) => void;
-  onExport: (proj: SavedProject) => void;
+  onExport: (proj: SavedProject) => void | boolean | Promise<boolean | void>;
   onClose: () => void;
   darkMode?: boolean;
 }
@@ -69,6 +70,17 @@ export const SavedProjectsDialog: React.FC<ProjectsDialogProps> = ({
 }) => {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftName, setDraftName] = useState('');
+  const [downloadedId, setDownloadedId] = useState<string | null>(null);
+
+  const handleDownloadClick = async (proj: SavedProject) => {
+    const res = await onExport(proj);
+    if (res !== false) {
+      setDownloadedId(proj.id);
+      window.setTimeout(() => {
+        setDownloadedId((cur) => (cur === proj.id ? null : cur));
+      }, 1500);
+    }
+  };
 
   return (
     <div
@@ -159,12 +171,13 @@ export const SavedProjectsDialog: React.FC<ProjectsDialogProps> = ({
                     <button
                       type="button"
                       onClick={() => onOpen(proj)}
-                      className={`h-[24px] px-2 flex items-center gap-1 rounded-[2px] text-[11px] ${
+                      className={`min-h-[26px] px-2 py-0.5 flex items-center gap-1 rounded-[2px] text-[11px] ${
                         darkMode
                           ? 'bg-[#1c4b6e] hover:bg-[#235c86] text-[#c7e6ff]'
                           : 'bg-[#e3f2fd] hover:bg-[#cfe8fa] text-[#154c73]'
                       }`}
                       title="Open project"
+                      aria-label={`Open ${proj.name}`}
                     >
                       <FolderOpen className="w-3 h-3" />
                       <span>Open</span>
@@ -175,34 +188,48 @@ export const SavedProjectsDialog: React.FC<ProjectsDialogProps> = ({
                         setEditingId(proj.id);
                         setDraftName(proj.name);
                       }}
-                      className={`h-[24px] w-[24px] flex items-center justify-center rounded-[2px] hover:bg-[#3daee9]/20 ${
+                      className={`min-h-[26px] min-w-[26px] flex items-center justify-center rounded-[2px] hover:bg-[#3daee9]/20 ${
                         darkMode ? 'text-[#b6bec4]' : 'text-[#4d565d]'
                       }`}
                       title="Rename"
+                      aria-label={`Rename ${proj.name}`}
                     >
-                      <Pencil className="w-3 h-3" />
+                      <Pencil className="w-3.5 h-3.5" />
                     </button>
                     <button
                       type="button"
-                      onClick={() => onExport(proj)}
-                      className={`h-[24px] w-[24px] flex items-center justify-center rounded-[2px] hover:bg-[#3daee9]/20 ${
-                        darkMode ? 'text-[#b6bec4]' : 'text-[#4d565d]'
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleDownloadClick(proj);
+                      }}
+                      className={`min-h-[26px] min-w-[26px] flex items-center justify-center rounded-[2px] hover:bg-[#3daee9]/20 ${
+                        downloadedId === proj.id
+                          ? 'text-[#2e7d32]'
+                          : darkMode
+                          ? 'text-[#b6bec4]'
+                          : 'text-[#4d565d]'
                       }`}
-                      title="Export .turtle file"
+                      title="Download .turtle file"
+                      aria-label={`Download ${proj.name}`}
                     >
-                      <Download className="w-3 h-3" />
+                      {downloadedId === proj.id ? (
+                        <Check className="w-3.5 h-3.5" />
+                      ) : (
+                        <Download className="w-3.5 h-3.5" />
+                      )}
                     </button>
                     <button
                       type="button"
                       onClick={() => onDelete(proj.id)}
-                      className={`h-[24px] w-[24px] flex items-center justify-center rounded-[2px] ${
+                      className={`min-h-[26px] min-w-[26px] flex items-center justify-center rounded-[2px] ${
                         darkMode
                           ? 'hover:bg-[#5c262b] text-[#ff8f98]'
                           : 'hover:bg-[#f8d7da] text-[#a80000]'
                       }`}
                       title="Delete"
+                      aria-label={`Delete ${proj.name}`}
                     >
-                      <Trash2 className="w-3 h-3" />
+                      <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 </div>

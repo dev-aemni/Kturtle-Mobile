@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Send, Trash2, X } from 'lucide-react';
 import { AssistantMessage } from '../kturtle/assistant';
 import { KTurtleTheme } from '../kturtle/themes';
+import { AssistantMarkdown } from './AssistantMarkdown';
 
 interface KTurtleAssistantDrawerProps {
   open: boolean;
@@ -65,7 +66,7 @@ export const KTurtleAssistantDrawer: React.FC<KTurtleAssistantDrawerProps> = ({
       >
         {/* Header */}
         <div
-          className="h-[34px] shrink-0 px-2.5 border-b flex items-center justify-between text-[12px]"
+          className="min-h-[34px] py-1 shrink-0 px-2.5 border-b flex items-center justify-between text-[12px]"
           style={{
             backgroundColor: theme.barBg,
             borderColor: theme.barBorder,
@@ -119,7 +120,11 @@ export const KTurtleAssistantDrawer: React.FC<KTurtleAssistantDrawerProps> = ({
                   className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
                 >
                   <div
-                    className="max-w-[88%] rounded-[6px] px-2.5 py-1.5 whitespace-pre-wrap break-words leading-[1.42] border"
+                    className={`rounded-[6px] px-2.5 py-1.5 border ${
+                      isUser
+                        ? 'max-w-[88%] whitespace-pre-wrap break-words leading-[1.42]'
+                        : 'max-w-[94%] min-w-0 break-words leading-[1.45]'
+                    }`}
                     style={
                       isUser
                         ? {
@@ -134,7 +139,7 @@ export const KTurtleAssistantDrawer: React.FC<KTurtleAssistantDrawerProps> = ({
                           }
                     }
                   >
-                    {msg.text}
+                    {isUser ? msg.text : <AssistantMarkdown text={msg.text} theme={theme} />}
                   </div>
                   {msg.actions && msg.actions.length > 0 && (
                     <div

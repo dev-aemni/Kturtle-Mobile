@@ -33,6 +33,8 @@ import {
 import { TURTLE_EXAMPLES } from '../kturtle/examples';
 import {
   deleteProject,
+  downloadAppFile,
+  downloadDataUrl,
   exportTurtleFile,
   loadSavedProjects,
   loadWorkspaceSnapshot,
@@ -986,21 +988,35 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
   };
 
   const handleExportCurrentFile = () => {
-    exportTurtleFile(filename, code);
     setOpenMenu(null);
-    flashNotice(`Exported ${filename}.turtle`);
+    void exportTurtleFile(filename, code).then((res) => {
+      flashNotice(
+        res.ok
+          ? res.location
+            ? `Saved ${res.location}`
+            : `Downloaded ${res.filename}`
+          : `Could not export ${res.filename}`
+      );
+    });
   };
 
   const handleExportHtml = () => {
     const html = buildHighlightedHtml(filename || 'untitled', code);
-    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${filename || 'kturtle'}.html`;
-    a.click();
-    URL.revokeObjectURL(url);
-    flashNotice(`Exported ${filename}.html`);
+    setOpenMenu(null);
+    void downloadAppFile(
+      filename || 'kturtle',
+      '.html',
+      html,
+      'text/html;charset=utf-8'
+    ).then((res) => {
+      flashNotice(
+        res.ok
+          ? res.location
+            ? `Saved ${res.location}`
+            : `Downloaded ${res.filename}`
+          : `Could not export ${res.filename}`
+      );
+    });
   };
 
   const handlePrintScript = () => {
@@ -1024,11 +1040,18 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
     const canvas = canvasRef.current;
     if (!canvas) return;
     const url = canvas.toDataURL('image/png');
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${filename || 'kturtle'}.png`;
-    a.click();
     setOpenMenu(null);
+    void downloadDataUrl(filename || 'kturtle', '.png', url, 'image/png').then(
+      (res) => {
+        flashNotice(
+          res.ok
+            ? res.location
+              ? `Saved ${res.location}`
+              : `Downloaded ${res.filename}`
+            : `Could not export ${res.filename}`
+        );
+      }
+    );
   };
 
   const handleExportCanvasSvg = () => {
@@ -1038,14 +1061,21 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
       canvasSizeRef.current.height,
       canvasBgRef.current
     );
-    const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${filename || 'kturtle'}.svg`;
-    a.click();
-    URL.revokeObjectURL(url);
     setOpenMenu(null);
+    void downloadAppFile(
+      filename || 'kturtle',
+      '.svg',
+      svg,
+      'image/svg+xml;charset=utf-8'
+    ).then((res) => {
+      flashNotice(
+        res.ok
+          ? res.location
+            ? `Saved ${res.location}`
+            : `Downloaded ${res.filename}`
+          : `Could not export ${res.filename}`
+      );
+    });
   };
 
   const handleOpenFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -2469,9 +2499,16 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
             setSavedProjects(next);
             if (activeProjectId === id && newName.trim()) setFilename(newName.trim());
           }}
-          onExport={(proj) => {
-            exportTurtleFile(proj.name, proj.code);
-            flashNotice(`Exported ${proj.name}.turtle`);
+          onExport={async (proj) => {
+            const res = await exportTurtleFile(proj.name, proj.code);
+            flashNotice(
+              res.ok
+                ? res.location
+                  ? `Saved ${res.location}`
+                  : `Downloaded ${res.filename}`
+                : `Could not export ${res.filename}`
+            );
+            return res.ok;
           }}
           onClose={() => setProjectsOpen(false)}
         />
