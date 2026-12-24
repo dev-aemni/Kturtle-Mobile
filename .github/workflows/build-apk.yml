@@ -321,17 +321,28 @@ jobs:
           gradle_file.write_text(g_text, encoding="utf-8")
           print("Configured BuildConfig ASSISTANT_KEY in android/app/build.gradle")
 
-          # 7. Ensure INTERNET permission is present in AndroidManifest.xml
+          # 7. Ensure INTERNET and storage permissions are present in AndroidManifest.xml
           manifest_file = pathlib.Path("android/app/src/main/AndroidManifest.xml")
           if manifest_file.exists():
               mf_text = manifest_file.read_text(encoding="utf-8")
-              if "android.permission.INTERNET" not in mf_text:
-                  mf_text = mf_text.replace(
-                      "</manifest>",
-                      '    <uses-permission android:name="android.permission.INTERNET" />\n</manifest>',
-                      1,
+              perms = [
+                  '    <uses-permission android:name="android.permission.INTERNET" />',
+                  '    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />',
+                  '    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />',
+                  '    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29" />',
+              ]
+              for perm_line in perms:
+                  perm_name = re.search(r'android:name="([^"]+)"', perm_line).group(1)
+                  if perm_name not in mf_text:
+                      mf_text = mf_text.replace("</manifest>", perm_line + "\n</manifest>", 1)
+              if "requestLegacyExternalStorage" not in mf_text:
+                  mf_text = re.sub(
+                      r'<application\b',
+                      '<application android:requestLegacyExternalStorage="true"',
+                      mf_text,
+                      count=1,
                   )
-                  manifest_file.write_text(mf_text, encoding="utf-8")
+              manifest_file.write_text(mf_text, encoding="utf-8")
 
           # 8. Install native KturtleAssistantPlugin + patch MainActivity.java (registerPlugin + setTextZoom(100))
           main_activity_candidates = list(pathlib.Path("android/app/src/main/java").rglob("MainActivity.java"))
@@ -831,13 +842,21 @@ jobs:
               files_plugin_java = textwrap.dedent(r'''
               __PACKAGE_LINE__
 
+              import android.Manifest;
+              import android.app.Activity;
               import android.content.ContentResolver;
               import android.content.ContentValues;
+              import android.content.Intent;
+              import android.content.pm.PackageManager;
+              import android.media.MediaScannerConnection;
               import android.net.Uri;
               import android.os.Build;
               import android.os.Environment;
               import android.provider.MediaStore;
+              import android.provider.Settings;
               import android.util.Base64;
+              import androidx.core.app.ActivityCompat;
+              import androidx.core.content.ContextCompat;
               import com.getcapacitor.JSObject;
               import com.getcapacitor.Plugin;
               import com.getcapacitor.PluginCall;
@@ -852,11 +871,82 @@ jobs:
               @CapacitorPlugin(name = "KturtleFiles")
               public class KturtleFilesPlugin extends Plugin {
                   private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
+                  private static final String IMAGES_SUBDIR = "Kturtle/Kturtle";
+                  private static final String SCRIPTS_SUBDIR = "Kturtle/Scripts";
+                  private static final int REQ_LEGACY_STORAGE = 4401;
 
                   private static String sanitizeName(String raw) {
                       String name = raw != null ? raw.replaceAll("[<>:\"/\\\\|?*\\x00-\\x1f]", "_").trim() : "";
                       if (name.isEmpty()) return "untitled.turtle";
                       return name;
+                  }
+
+                  private boolean hasFullStorageAccess() {
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                          return Environment.isExternalStorageManager();
+                      }
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                          return ContextCompat.checkSelfPermission(
+                              getContext(),
+                              Manifest.permission.WRITE_EXTERNAL_STORAGE
+                          ) == PackageManager.PERMISSION_GRANTED;
+                      }
+                      return true;
+                  }
+
+                  @PluginMethod
+                  public void getStorageStatus(PluginCall call) {
+                      JSObject ret = new JSObject();
+                      ret.put("hasAccess", hasFullStorageAccess());
+                      ret.put("imagesDir", "/sdcard/" + IMAGES_SUBDIR);
+                      ret.put("scriptsDir", "/sdcard/" + SCRIPTS_SUBDIR);
+                      call.resolve(ret);
+                  }
+
+                  @PluginMethod
+                  public void requestStorageAccess(PluginCall call) {
+                      JSObject ret = new JSObject();
+                      if (hasFullStorageAccess()) {
+                          ret.put("hasAccess", true);
+                          ret.put("openedSettings", false);
+                          call.resolve(ret);
+                          return;
+                      }
+                      Activity activity = getActivity();
+                      if (activity == null) {
+                          ret.put("hasAccess", false);
+                          ret.put("openedSettings", false);
+                          call.resolve(ret);
+                          return;
+                      }
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                          try {
+                              Intent intent = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION);
+                              intent.setData(Uri.parse("package:" + getContext().getPackageName()));
+                              activity.startActivity(intent);
+                          } catch (Exception e) {
+                              try {
+                                  Intent fallback = new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION);
+                                  activity.startActivity(fallback);
+                              } catch (Exception ignored) {
+                                  // Ignore unavailable settings screen
+                              }
+                          }
+                          ret.put("hasAccess", false);
+                          ret.put("openedSettings", true);
+                          call.resolve(ret);
+                          return;
+                      }
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                          ActivityCompat.requestPermissions(
+                              activity,
+                              new String[] { Manifest.permission.WRITE_EXTERNAL_STORAGE },
+                              REQ_LEGACY_STORAGE
+                          );
+                      }
+                      ret.put("hasAccess", hasFullStorageAccess());
+                      ret.put("openedSettings", true);
+                      call.resolve(ret);
                   }
 
                   @PluginMethod
@@ -868,6 +958,8 @@ jobs:
                               try {
                                   String rawName = call.getString("filename", "untitled.turtle");
                                   String mimeType = call.getString("mimeType", "application/octet-stream");
+                                  String folder = call.getString("folder", "");
+                                  boolean overwrite = Boolean.TRUE.equals(call.getBoolean("overwrite", false));
                                   String base64 = call.getString("base64", "");
                                   if (base64 == null || base64.isEmpty()) {
                                       ret.put("ok", false);
@@ -876,20 +968,64 @@ jobs:
                                       return;
                                   }
 
+                                  boolean isImages = "images".equals(folder)
+                                      || (folder != null && folder.isEmpty() && mimeType.toLowerCase().startsWith("image/"));
+                                  String subDir = isImages ? IMAGES_SUBDIR : SCRIPTS_SUBDIR;
                                   String safeName = sanitizeName(rawName);
                                   byte[] data = Base64.decode(base64, Base64.DEFAULT);
 
+                                  if (hasFullStorageAccess()) {
+                                      File root = Environment.getExternalStorageDirectory();
+                                      File outDir = new File(root, subDir);
+                                      if (!outDir.exists() && !outDir.mkdirs()) {
+                                          throw new Exception("Unable to create " + outDir.getAbsolutePath());
+                                      }
+                                      File outFile = new File(outDir, safeName);
+                                      try (FileOutputStream fos = new FileOutputStream(outFile, false)) {
+                                          fos.write(data);
+                                      }
+                                      MediaScannerConnection.scanFile(
+                                          getContext(),
+                                          new String[] { outFile.getAbsolutePath() },
+                                          new String[] { mimeType },
+                                          null
+                                      );
+                                      ret.put("ok", true);
+                                      ret.put("needsPermission", false);
+                                      ret.put("path", "/sdcard/" + subDir + "/" + safeName);
+                                      call.resolve(ret);
+                                      return;
+                                  }
+
                                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                                       ContentResolver resolver = getContext().getContentResolver();
+                                      String baseCollection = isImages
+                                          ? Environment.DIRECTORY_PICTURES
+                                          : Environment.DIRECTORY_DOCUMENTS;
+                                      String relPath = baseCollection + "/" + subDir;
+                                      Uri collectionUri = (isImages && !mimeType.toLowerCase().contains("svg"))
+                                          ? MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                                          : MediaStore.Files.getContentUri("external");
+
+                                      if (overwrite) {
+                                          try {
+                                              String sel = MediaStore.MediaColumns.DISPLAY_NAME + "=? AND "
+                                                  + MediaStore.MediaColumns.RELATIVE_PATH + "=?";
+                                              resolver.delete(collectionUri, sel, new String[] { safeName, relPath + "/" });
+                                          } catch (Exception ignored) {
+                                              // Ignore if not deletable
+                                          }
+                                      }
+
                                       ContentValues values = new ContentValues();
                                       values.put(MediaStore.MediaColumns.DISPLAY_NAME, safeName);
                                       values.put(MediaStore.MediaColumns.MIME_TYPE, mimeType);
-                                      values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Kturtle");
+                                      values.put(MediaStore.MediaColumns.RELATIVE_PATH, relPath);
                                       values.put(MediaStore.MediaColumns.IS_PENDING, 1);
 
-                                      Uri uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                                      Uri uri = resolver.insert(collectionUri, values);
                                       if (uri == null) {
-                                          throw new Exception("Unable to create download entry");
+                                          throw new Exception("Unable to create media entry");
                                       }
                                       try (OutputStream os = resolver.openOutputStream(uri)) {
                                           if (os == null) {
@@ -901,21 +1037,25 @@ jobs:
                                       values.put(MediaStore.MediaColumns.IS_PENDING, 0);
                                       resolver.update(uri, values, null, null);
                                       ret.put("ok", true);
-                                      ret.put("path", "Downloads/Kturtle/" + safeName);
+                                      ret.put("needsPermission", true);
+                                      ret.put("path", relPath + "/" + safeName);
                                   } else {
-                                      File baseDir = getContext().getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+                                      File baseDir = getContext().getExternalFilesDir(
+                                          isImages ? Environment.DIRECTORY_PICTURES : Environment.DIRECTORY_DOCUMENTS
+                                      );
                                       if (baseDir == null) {
                                           baseDir = getContext().getFilesDir();
                                       }
-                                      File outDir = new File(baseDir, "Kturtle");
+                                      File outDir = new File(baseDir, subDir);
                                       if (!outDir.exists() && !outDir.mkdirs()) {
                                           outDir = baseDir;
                                       }
                                       File outFile = new File(outDir, safeName);
-                                      try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                                      try (FileOutputStream fos = new FileOutputStream(outFile, false)) {
                                           fos.write(data);
                                       }
                                       ret.put("ok", true);
+                                      ret.put("needsPermission", true);
                                       ret.put("path", outFile.getAbsolutePath());
                                   }
                                   call.resolve(ret);
@@ -1027,7 +1167,7 @@ jobs:
             - **Kturtle 26.12 TurtleScript Engine** with line-by-line execution, step mode, functions, math, and shape commands
             - **Mobile-First High-DPI Canvas** with pan, pinch-zoom, Center Camera, and full-screen/half-screen split rules
             - **Full Kturtle Menus & Customizable Shortcuts** including Find/Replace, Overwrite Mode, Sprite Switcher, Context Help, and Breeze Light/Dark themes
-            - **Built-In Examples & Local Saved Projects** with `.turtle`, PNG, SVG, and highlighted HTML export
+            - **Built-In Examples & Local Saved Projects** auto-saved to `/sdcard/Kturtle/Scripts`, with PNG/SVG images saved to `/sdcard/Kturtle/Kturtle`
             - **Persistent Workspace State** that restores code, layout, and preferences across restarts
           files: android/app/build/outputs/apk/debug/Kturtle-*.apk
           draft: false

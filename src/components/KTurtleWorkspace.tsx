@@ -947,7 +947,7 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
     setOpenMenu(null);
   }, [canvasMode, getInterpreter, handleAbort]);
 
-  // Internal save (localStorage)
+  // Save project (localStorage + automatic .turtle file in /sdcard/Kturtle/Scripts)
   const handleSaveInternal = useCallback(() => {
     const { projects, saved } = upsertProject(savedProjects, filename, code, activeProjectId);
     setSavedProjects(projects);
@@ -957,7 +957,17 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
     pushRecentItem({ name: saved.name, source: 'project', id: saved.id });
     setOpenMenu(null);
     setActiveSubmenuLabel(null);
-    flashNotice(`Saved "${saved.name}"`);
+    void exportTurtleFile(saved.name, code).then((res) => {
+      flashNotice(
+        res.ok
+          ? res.location
+            ? res.needsPermission
+              ? `Saved ${res.location} (Allow access in Saved Projects for /sdcard/Kturtle/Scripts)`
+              : `Saved ${res.location}`
+            : `Saved ${res.filename}`
+          : `Saved "${saved.name}"`
+      );
+    });
   }, [activeProjectId, code, filename, flashNotice, pushRecentItem, savedProjects]);
 
   const handleSaveAsSubmit = (newName: string) => {
@@ -968,7 +978,17 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
     setDirty(false);
     pushRecentItem({ name: saved.name, source: 'project', id: saved.id });
     setSaveAsOpen(false);
-    flashNotice(`Saved "${saved.name}"`);
+    void exportTurtleFile(saved.name, code).then((res) => {
+      flashNotice(
+        res.ok
+          ? res.location
+            ? res.needsPermission
+              ? `Saved ${res.location} (Allow access in Saved Projects for /sdcard/Kturtle/Scripts)`
+              : `Saved ${res.location}`
+            : `Saved ${res.filename}`
+          : `Saved "${saved.name}"`
+      );
+    });
   };
 
   const handleOpenSavedProject = (proj: SavedProject) => {
@@ -988,19 +1008,6 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
     getInterpreter().resetWorld();
   };
 
-  const handleExportCurrentFile = () => {
-    setOpenMenu(null);
-    void exportTurtleFile(filename, code).then((res) => {
-      flashNotice(
-        res.ok
-          ? res.location
-            ? `Saved ${res.location}`
-            : `Downloaded ${res.filename}`
-          : `Could not export ${res.filename}`
-      );
-    });
-  };
-
   const handleExportHtml = () => {
     const html = buildHighlightedHtml(filename || 'untitled', code);
     setOpenMenu(null);
@@ -1008,7 +1015,9 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
       filename || 'kturtle',
       '.html',
       html,
-      'text/html;charset=utf-8'
+      'text/html;charset=utf-8',
+      'scripts',
+      true
     ).then((res) => {
       flashNotice(
         res.ok
@@ -1043,7 +1052,7 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
     const url = canvas.toDataURL('image/png');
     const imageName = buildTimestampedImageName(filename || 'untitled');
     setOpenMenu(null);
-    void downloadDataUrl(imageName, '.png', url, 'image/png').then(
+    void downloadDataUrl(imageName, '.png', url, 'image/png', 'images', false).then(
       (res) => {
         flashNotice(
           res.ok
@@ -1069,7 +1078,9 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
       imageName,
       '.svg',
       svg,
-      'image/svg+xml;charset=utf-8'
+      'image/svg+xml;charset=utf-8',
+      'images',
+      false
     ).then((res) => {
       flashNotice(
         res.ok
@@ -1486,7 +1497,6 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
           shortcut: shortcuts.file_save_as,
           action: () => setSaveAsOpen(true),
         },
-        { label: 'Export .turtle...', action: handleExportCurrentFile },
         { label: 'Export to HTML...', action: handleExportHtml },
         { sep: true },
         { label: 'Print Script...', action: handlePrintScript },
@@ -2502,17 +2512,6 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
             setSavedProjects(next);
             if (activeProjectId === id && newName.trim()) setFilename(newName.trim());
           }}
-          onExport={async (proj) => {
-            const res = await exportTurtleFile(proj.name, proj.code);
-            flashNotice(
-              res.ok
-                ? res.location
-                  ? `Saved ${res.location}`
-                  : `Downloaded ${res.filename}`
-                : `Could not export ${res.filename}`
-            );
-            return res.ok;
-          }}
           onClose={() => setProjectsOpen(false)}
         />
       )}
@@ -2670,7 +2669,11 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
               setFilename(saved.name);
               setDirty(false);
               pushRecentItem({ name: saved.name, source: 'project', id: saved.id });
-              flashNotice(`Saved "${saved.name}"`);
+              void exportTurtleFile(saved.name, codeToSave).then((res) => {
+                flashNotice(
+                  res.ok && res.location ? `Saved ${res.location}` : `Saved "${saved.name}"`
+                );
+              });
               appliedLabels.push(`Saved "${saved.name}"`);
             } else if (act.type === 'open_project') {
               const targetLower = act.name.toLowerCase();

@@ -3,8 +3,6 @@ import {
   ArrowLeft,
   ArrowRight,
   BookOpen,
-  Check,
-  Download,
   ExternalLink,
   FolderOpen,
   Home,
@@ -13,7 +11,14 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { SavedProject } from '../kturtle/storage';
+import {
+  checkNativeStorageAccess,
+  requestNativeStorageAccess,
+  sanitizeExportFilename,
+  SavedProject,
+  STORAGE_IMAGES_DIR,
+  STORAGE_SCRIPTS_DIR,
+} from '../kturtle/storage';
 import {
   formatKeyEvent,
   SHORTCUT_ACTIONS,
@@ -40,7 +45,6 @@ interface ProjectsDialogProps {
   onOpen: (proj: SavedProject) => void;
   onDelete: (id: string) => void;
   onRename: (id: string, name: string) => void;
-  onExport: (proj: SavedProject) => void | boolean | Promise<boolean | void>;
   onClose: () => void;
   darkMode?: boolean;
 }
@@ -64,22 +68,33 @@ export const SavedProjectsDialog: React.FC<ProjectsDialogProps> = ({
   onOpen,
   onDelete,
   onRename,
-  onExport,
   onClose,
   darkMode = false,
 }) => {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftName, setDraftName] = useState('');
-  const [downloadedId, setDownloadedId] = useState<string | null>(null);
+  const [hasStorageAccess, setHasStorageAccess] = useState<boolean | null>(null);
 
-  const handleDownloadClick = async (proj: SavedProject) => {
-    const res = await onExport(proj);
-    if (res !== false) {
-      setDownloadedId(proj.id);
-      window.setTimeout(() => {
-        setDownloadedId((cur) => (cur === proj.id ? null : cur));
-      }, 1500);
-    }
+  useEffect(() => {
+    let active = true;
+    const refresh = () => {
+      void checkNativeStorageAccess().then((val) => {
+        if (active) setHasStorageAccess(val);
+      });
+    };
+    refresh();
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      active = false;
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, []);
+
+  const handleGrantAccess = async () => {
+    const granted = await requestNativeStorageAccess();
+    if (granted) setHasStorageAccess(true);
   };
 
   return (
@@ -101,13 +116,41 @@ export const SavedProjectsDialog: React.FC<ProjectsDialogProps> = ({
         </div>
 
         <div
+          className={`px-3 py-1.5 border-b text-[10.5px] flex items-center justify-between gap-2 ${
+            darkMode
+              ? 'bg-[#232629] border-[#3d4247] text-[#b6bec4]'
+              : 'bg-[#f4f6f8] border-[#d4d6d8] text-[#4d565d]'
+          }`}
+        >
+          <div className="min-w-0 font-mono leading-snug">
+            <div className="truncate">
+              <span className={darkMode ? 'text-[#8e99a2]' : 'text-[#6c757d]'}>Scripts: </span>
+              <span>{STORAGE_SCRIPTS_DIR}</span>
+            </div>
+            <div className="truncate">
+              <span className={darkMode ? 'text-[#8e99a2]' : 'text-[#6c757d]'}>Images: </span>
+              <span>{STORAGE_IMAGES_DIR}</span>
+            </div>
+          </div>
+          {hasStorageAccess === false && (
+            <button
+              type="button"
+              onClick={() => void handleGrantAccess()}
+              className="shrink-0 px-2 py-1 text-[10.5px] font-medium rounded-[2px] bg-[#3daee9] text-white hover:bg-[#31a0db]"
+            >
+              Allow
+            </button>
+          )}
+        </div>
+
+        <div
           className={`flex-1 min-h-0 overflow-auto breeze-scroll divide-y ${
             darkMode ? 'bg-[#1b1e20] divide-[#2f3439]' : 'bg-[#fcfcfc] divide-[#eceeef]'
           }`}
         >
           {projects.length === 0 ? (
             <div className="p-6 text-center text-[12px] text-[#7f8c8d]">
-              No saved projects yet. Use File → Save to store your script internally.
+              No saved projects yet. Use File → Save to store your script in {STORAGE_SCRIPTS_DIR}.
             </div>
           ) : (
             projects.map((proj) => {
@@ -165,6 +208,9 @@ export const SavedProjectsDialog: React.FC<ProjectsDialogProps> = ({
                     <div className="text-[10.5px] text-[#7f8c8d] tabular-nums">
                       {lineCount} lines · {formatDate(proj.updatedAt)}
                     </div>
+                    <div className="text-[10px] font-mono text-[#7f8c8d] truncate">
+                      {STORAGE_SCRIPTS_DIR}/{sanitizeExportFilename(proj.name, '.turtle')}
+                    </div>
                   </div>
 
                   <div className="flex items-center gap-1 shrink-0">
@@ -195,28 +241,6 @@ export const SavedProjectsDialog: React.FC<ProjectsDialogProps> = ({
                       aria-label={`Rename ${proj.name}`}
                     >
                       <Pencil className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void handleDownloadClick(proj);
-                      }}
-                      className={`min-h-[26px] min-w-[26px] flex items-center justify-center rounded-[2px] hover:bg-[#3daee9]/20 ${
-                        downloadedId === proj.id
-                          ? 'text-[#2e7d32]'
-                          : darkMode
-                          ? 'text-[#b6bec4]'
-                          : 'text-[#4d565d]'
-                      }`}
-                      title="Download .turtle file"
-                      aria-label={`Download ${proj.name}`}
-                    >
-                      {downloadedId === proj.id ? (
-                        <Check className="w-3.5 h-3.5" />
-                      ) : (
-                        <Download className="w-3.5 h-3.5" />
-                      )}
                     </button>
                     <button
                       type="button"
@@ -288,6 +312,9 @@ export const SaveAsDialog: React.FC<SaveAsDialogProps> = ({
                 : 'bg-white border-[#bfc4c8] text-[#232629]'
             }`}
           />
+          <div className="text-[10px] font-mono text-[#7f8c8d] truncate">
+            {STORAGE_SCRIPTS_DIR}/{sanitizeExportFilename(name.trim() || 'untitled', '.turtle')}
+          </div>
         </div>
         <div className="px-3 pb-2.5 flex justify-end gap-1.5">
           <button

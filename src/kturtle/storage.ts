@@ -142,12 +142,21 @@ export function renameProject(
   return next;
 }
 
+export type SaveFolderKind = 'images' | 'scripts';
+
+export const STORAGE_IMAGES_DIR = '/sdcard/Kturtle/Kturtle';
+export const STORAGE_SCRIPTS_DIR = '/sdcard/Kturtle/Scripts';
+
 interface NativeFilesBridge {
   saveFile: (options: {
     filename: string;
     mimeType: string;
     base64: string;
-  }) => Promise<{ ok?: boolean; path?: string; error?: string }>;
+    folder?: SaveFolderKind;
+    overwrite?: boolean;
+  }) => Promise<{ ok?: boolean; path?: string; needsPermission?: boolean; error?: string }>;
+  getStorageStatus?: () => Promise<{ hasAccess?: boolean; imagesDir?: string; scriptsDir?: string }>;
+  requestStorageAccess?: () => Promise<{ hasAccess?: boolean; openedSettings?: boolean }>;
 }
 
 function getNativeFilesBridge(): NativeFilesBridge | null {
@@ -167,6 +176,32 @@ function getNativeFilesBridge(): NativeFilesBridge | null {
     // Ignore bridge detection errors
   }
   return null;
+}
+
+export function isNativeFilesAvailable(): boolean {
+  return getNativeFilesBridge() !== null;
+}
+
+export async function checkNativeStorageAccess(): Promise<boolean | null> {
+  const bridge = getNativeFilesBridge();
+  if (!bridge || typeof bridge.getStorageStatus !== 'function') return null;
+  try {
+    const res = await bridge.getStorageStatus();
+    return Boolean(res?.hasAccess);
+  } catch {
+    return null;
+  }
+}
+
+export async function requestNativeStorageAccess(): Promise<boolean> {
+  const bridge = getNativeFilesBridge();
+  if (!bridge || typeof bridge.requestStorageAccess !== 'function') return false;
+  try {
+    const res = await bridge.requestStorageAccess();
+    return Boolean(res?.hasAccess);
+  } catch {
+    return false;
+  }
 }
 
 export function sanitizeExportFilename(raw: string, ext: string): string {
@@ -189,6 +224,16 @@ export function buildTimestampedImageName(projectName: string, now = new Date())
   return `${base}_${stamp}`;
 }
 
+function resolveFolder(mimeType: string, folder?: SaveFolderKind): SaveFolderKind {
+  if (folder) return folder;
+  return mimeType.toLowerCase().startsWith('image/') ? 'images' : 'scripts';
+}
+
+function defaultFolderDisplay(folder: SaveFolderKind, safeName: string): string {
+  const dir = folder === 'images' ? STORAGE_IMAGES_DIR : STORAGE_SCRIPTS_DIR;
+  return `${dir}/${safeName}`;
+}
+
 function blobToBase64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -206,6 +251,7 @@ export interface DownloadResult {
   ok: boolean;
   filename: string;
   location?: string;
+  needsPermission?: boolean;
 }
 
 function triggerWebBlobDownload(blob: Blob, safeName: string): void {
@@ -227,9 +273,12 @@ export async function downloadAppFile(
   rawFilename: string,
   ext: string,
   content: string | Blob,
-  mimeType: string
+  mimeType: string,
+  folder?: SaveFolderKind,
+  overwrite = false
 ): Promise<DownloadResult> {
   const safeName = sanitizeExportFilename(rawFilename, ext);
+  const targetFolder = resolveFolder(mimeType, folder);
   const blob =
     content instanceof Blob ? content : new Blob([content], { type: mimeType });
 
@@ -241,9 +290,16 @@ export async function downloadAppFile(
         filename: safeName,
         mimeType,
         base64,
+        folder: targetFolder,
+        overwrite,
       });
       if (res?.ok) {
-        return { ok: true, filename: safeName, location: res.path || `Downloads/Kturtle/${safeName}` };
+        return {
+          ok: true,
+          filename: safeName,
+          location: res.path || defaultFolderDisplay(targetFolder, safeName),
+          needsPermission: Boolean(res.needsPermission),
+        };
       }
       return { ok: false, filename: safeName };
     } catch {
@@ -263,9 +319,12 @@ export async function downloadDataUrl(
   rawFilename: string,
   ext: string,
   dataUrl: string,
-  mimeType: string
+  mimeType: string,
+  folder?: SaveFolderKind,
+  overwrite = false
 ): Promise<DownloadResult> {
   const safeName = sanitizeExportFilename(rawFilename, ext);
+  const targetFolder = resolveFolder(mimeType, folder);
   const nativeFiles = getNativeFilesBridge();
   if (nativeFiles) {
     try {
@@ -275,9 +334,16 @@ export async function downloadDataUrl(
         filename: safeName,
         mimeType,
         base64,
+        folder: targetFolder,
+        overwrite,
       });
       if (res?.ok) {
-        return { ok: true, filename: safeName, location: res.path || `Downloads/Kturtle/${safeName}` };
+        return {
+          ok: true,
+          filename: safeName,
+          location: res.path || defaultFolderDisplay(targetFolder, safeName),
+          needsPermission: Boolean(res.needsPermission),
+        };
       }
       return { ok: false, filename: safeName };
     } catch {
@@ -303,5 +369,5 @@ export async function downloadDataUrl(
 }
 
 export function exportTurtleFile(name: string, code: string): Promise<DownloadResult> {
-  return downloadAppFile(name, '.turtle', code, 'text/plain;charset=utf-8');
+  return downloadAppFile(name, '.turtle', code, 'text/plain;charset=utf-8', 'scripts', true);
 }
