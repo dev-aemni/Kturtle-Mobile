@@ -1203,8 +1203,9 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
     const norm = normalizeRelFolder(relFolder);
     if (!norm) return;
     setFolders((prev) => addFolderToList(prev, norm));
+    setActiveFolder(norm);
     void createNativeFolder(norm);
-    flashNotice(`Created folder /${norm}`);
+    flashNotice(`Opened new folder /${norm}`);
   };
 
   const handleRenameFileById = (id: string, newName: string) => {

@@ -5,7 +5,9 @@ import {
   FilePlus,
   Folder,
   FolderInput,
+  FolderOpen,
   FolderPlus,
+  Home,
   Pencil,
   RefreshCw,
   Trash2,
@@ -70,6 +72,7 @@ export const ScriptsDrawer: React.FC<ScriptsDrawerProps> = ({
   const [renameFolderDraft, setRenameFolderDraft] = useState('');
   const [confirmDeleteFolder, setConfirmDeleteFolder] = useState<string | null>(null);
   const [hasStorageAccess, setHasStorageAccess] = useState<boolean | null>(null);
+  const [pickingFolder, setPickingFolder] = useState(false);
   const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
@@ -150,6 +153,16 @@ export const ScriptsDrawer: React.FC<ScriptsDrawerProps> = ({
     }
     setCreateDraft('');
     setCreatingKind(null);
+    setPickingFolder(false);
+  };
+
+  const handleOpenFolderClick = async () => {
+    if (hasStorageAccess === false) {
+      await handleGrantAccess();
+    }
+    onRefreshScripts?.();
+    setCreatingKind(null);
+    setPickingFolder(true);
   };
 
   const handleGrantAccess = async () => {
@@ -255,6 +268,25 @@ export const ScriptsDrawer: React.FC<ScriptsDrawerProps> = ({
           <span className="text-[10px] font-mono text-[#7f8c8d] truncate flex-1">
             {getFolderDisplayPath(normCurrent)}
           </span>
+          {normCurrent && (
+            <button
+              type="button"
+              onClick={() => {
+                onChangeFolder('');
+                setPickingFolder(false);
+                setCreatingKind(null);
+              }}
+              className={`p-1 rounded-[2px] border shrink-0 ${
+                darkMode
+                  ? 'bg-[#2a2e32] border-[#454b52] hover:bg-[#353a40]'
+                  : 'bg-white border-[#c8cdd2] hover:bg-[#e7ebee]'
+              }`}
+              title="Back to Scripts root"
+              aria-label="Back to Scripts root"
+            >
+              <Home className="w-3 h-3" />
+            </button>
+          )}
           {hasStorageAccess === false && (
             <button
               type="button"
@@ -266,39 +298,83 @@ export const ScriptsDrawer: React.FC<ScriptsDrawerProps> = ({
           )}
         </div>
 
-        {/* Create actions */}
-        <div className={`px-2 py-1.5 border-b flex items-center gap-1.5 shrink-0 ${borderCls}`}>
-          <button
-            type="button"
-            onClick={() => {
-              setCreatingKind('file');
-              setCreateDraft('');
-            }}
-            className={`flex-1 min-h-[26px] px-2 py-1 rounded-[2px] border text-[11px] flex items-center justify-center gap-1 ${
-              darkMode
-                ? 'bg-[#31363b] border-[#4f565e] hover:border-[#3daee9]'
-                : 'bg-white border-[#c8cdd2] hover:border-[#3daee9]'
-            }`}
-          >
-            <FilePlus className="w-3.5 h-3.5 text-[#3daee9]" />
-            <span>New File</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setCreatingKind('folder');
-              setCreateDraft('');
-            }}
-            className={`flex-1 min-h-[26px] px-2 py-1 rounded-[2px] border text-[11px] flex items-center justify-center gap-1 ${
-              darkMode
-                ? 'bg-[#31363b] border-[#4f565e] hover:border-[#3daee9]'
-                : 'bg-white border-[#c8cdd2] hover:border-[#3daee9]'
-            }`}
-          >
-            <FolderPlus className="w-3.5 h-3.5 text-[#d4a017]" />
-            <span>New Folder</span>
-          </button>
-        </div>
+        {/* Create / Open actions */}
+        {!normCurrent ? (
+          <div className={`px-2 py-2 border-b flex flex-col gap-1.5 shrink-0 ${borderCls}`}>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setPickingFolder(false);
+                  setCreatingKind('folder');
+                  setCreateDraft('');
+                }}
+                className={`flex-1 min-h-[30px] px-2 py-1 rounded-[2px] border text-[11px] font-medium flex items-center justify-center gap-1 ${
+                  darkMode
+                    ? 'bg-[#1c4b6e] border-[#3daee9]/50 text-[#d4edff] hover:bg-[#235c86]'
+                    : 'bg-[#e3f2fd] border-[#9cc9ea] text-[#154c73] hover:bg-[#cfe8fa]'
+                }`}
+              >
+                <FolderPlus className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">New Project</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleOpenFolderClick()}
+                className={`flex-1 min-h-[30px] px-2 py-1 rounded-[2px] border text-[11px] font-medium flex items-center justify-center gap-1 ${
+                  pickingFolder
+                    ? 'border-[#3daee9] bg-[#3daee9]/15'
+                    : darkMode
+                    ? 'bg-[#31363b] border-[#4f565e] hover:border-[#3daee9]'
+                    : 'bg-white border-[#c8cdd2] hover:border-[#3daee9]'
+                }`}
+              >
+                <FolderOpen className="w-3.5 h-3.5 text-[#d4a017] shrink-0" />
+                <span className="truncate">Open Folder</span>
+              </button>
+            </div>
+            {pickingFolder && (
+              <div className="text-[10.5px] text-[#7f8c8d] px-0.5">
+                {childFolders.length > 0
+                  ? 'Tap a project folder below to open it and add files inside.'
+                  : 'No project folders yet. Tap New Project to create one in Scripts root.'}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className={`px-2 py-1.5 border-b flex items-center gap-1.5 shrink-0 ${borderCls}`}>
+            <button
+              type="button"
+              onClick={() => {
+                setCreatingKind('file');
+                setCreateDraft('');
+              }}
+              className={`flex-1 min-h-[26px] px-2 py-1 rounded-[2px] border text-[11px] flex items-center justify-center gap-1 ${
+                darkMode
+                  ? 'bg-[#31363b] border-[#4f565e] hover:border-[#3daee9]'
+                  : 'bg-white border-[#c8cdd2] hover:border-[#3daee9]'
+              }`}
+            >
+              <FilePlus className="w-3.5 h-3.5 text-[#3daee9]" />
+              <span>New File</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setCreatingKind('folder');
+                setCreateDraft('');
+              }}
+              className={`flex-1 min-h-[26px] px-2 py-1 rounded-[2px] border text-[11px] flex items-center justify-center gap-1 ${
+                darkMode
+                  ? 'bg-[#31363b] border-[#4f565e] hover:border-[#3daee9]'
+                  : 'bg-white border-[#c8cdd2] hover:border-[#3daee9]'
+              }`}
+            >
+              <FolderPlus className="w-3.5 h-3.5 text-[#d4a017]" />
+              <span>New Folder</span>
+            </button>
+          </div>
+        )}
 
         {creatingKind && (
           <div className={`px-2 py-1.5 border-b flex items-center gap-1 shrink-0 ${borderCls}`}>
@@ -306,7 +382,13 @@ export const ScriptsDrawer: React.FC<ScriptsDrawerProps> = ({
               type="text"
               value={createDraft}
               autoFocus
-              placeholder={creatingKind === 'file' ? 'helper.turtle' : 'folder name'}
+              placeholder={
+                creatingKind === 'file'
+                  ? 'helper.turtle'
+                  : normCurrent
+                  ? 'subfolder name'
+                  : 'project folder name'
+              }
               onChange={(e) => setCreateDraft(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') handleSubmitCreate();
@@ -336,12 +418,28 @@ export const ScriptsDrawer: React.FC<ScriptsDrawerProps> = ({
 
         {/* Tree contents */}
         <div className={`flex-1 min-h-0 overflow-auto breeze-scroll divide-y ${listSurface} ${darkMode ? 'divide-[#2f3439]' : 'divide-[#eceeef]'}`}>
-          {childFolders.length === 0 && childFiles.length === 0 ? (
+          {!normCurrent && (
+            <div
+              className={`px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide flex items-center justify-between ${
+                darkMode ? 'bg-[#232629] text-[#9cb1c4]' : 'bg-[#f4f6f8] text-[#5a6066]'
+              }`}
+            >
+              <span>Project Folders</span>
+              <span>{childFolders.length}</span>
+            </div>
+          )}
+          {!normCurrent && childFolders.length === 0 ? (
+            <div className="px-3 py-3 text-center text-[11px] text-[#7f8c8d]">
+              No project folders yet. Use <span className="font-medium">New Project</span> to group
+              multiple <span className="font-mono">.turtle</span> files together.
+            </div>
+          ) : null}
+          {normCurrent && childFolders.length === 0 && childFiles.length === 0 ? (
             <div className="p-5 text-center text-[11.5px] text-[#7f8c8d]">
               Empty folder. Tap New File or New Folder to add scripts here.
             </div>
-          ) : (
-            <>
+          ) : null}
+          <>
               {childFolders.map((fld) => {
                 const isRenaming = renamingFolder === fld.fullPath;
                 const isConfirmingDel = confirmDeleteFolder === fld.fullPath;
@@ -439,6 +537,38 @@ export const ScriptsDrawer: React.FC<ScriptsDrawerProps> = ({
                   </div>
                 );
               })}
+
+              {!normCurrent && (
+                <div
+                  className={`px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide flex items-center justify-between ${
+                    darkMode ? 'bg-[#232629] text-[#9cb1c4]' : 'bg-[#f4f6f8] text-[#5a6066]'
+                  }`}
+                >
+                  <span>Root Scripts</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPickingFolder(false);
+                      setCreatingKind('file');
+                      setCreateDraft('');
+                    }}
+                    className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-[2px] text-[10px] font-medium normal-case tracking-normal ${
+                      darkMode
+                        ? 'text-[#6cb6ff] hover:bg-[#3daee9]/20'
+                        : 'text-[#154c73] hover:bg-[#3daee9]/15'
+                    }`}
+                  >
+                    <FilePlus className="w-3 h-3" />
+                    <span>+ File</span>
+                  </button>
+                </div>
+              )}
+
+              {!normCurrent && childFiles.length === 0 ? (
+                <div className="px-3 py-3 text-center text-[11px] text-[#7f8c8d]">
+                  Single scripts saved directly to <span className="font-mono">Scripts/</span> appear here.
+                </div>
+              ) : null}
 
               {childFiles.map((proj) => {
                 const isActive = proj.id === activeProjectId;
@@ -563,7 +693,6 @@ export const ScriptsDrawer: React.FC<ScriptsDrawerProps> = ({
                 );
               })}
             </>
-          )}
         </div>
 
         <div className={`px-2.5 py-1 border-t text-[10px] text-[#7f8c8d] shrink-0 ${borderCls}`}>

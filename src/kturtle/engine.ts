@@ -506,8 +506,13 @@ class Parser {
   private pos = 0;
   private learnedFunctions = new Map<string, number>();
 
-  constructor(tokens: Token[]) {
+  constructor(tokens: Token[], externalArities?: ReadonlyMap<string, number>) {
     this.tokens = tokens;
+    if (externalArities) {
+      externalArities.forEach((arity, name) => {
+        this.learnedFunctions.set(name.toLowerCase(), arity);
+      });
+    }
     // First pass: collect learned function names and arity so calls work before or after definition
     for (let i = 0; i < tokens.length; i++) {
       if (tokens[i].type === 'keyword' && tokens[i].value.toLowerCase() === 'learn') {
@@ -515,7 +520,11 @@ class Parser {
         if (nameTok && (nameTok.type === 'identifier' || nameTok.type === 'command')) {
           let params = 0;
           let j = i + 2;
-          while (j < tokens.length && tokens[j].type !== 'punctuation' && tokens[j].type !== 'newline') {
+          while (
+            j < tokens.length &&
+            tokens[j].type !== 'newline' &&
+            !(tokens[j].type === 'punctuation' && tokens[j].value === '{')
+          ) {
             if (tokens[j].type === 'variable') params++;
             j++;
           }
@@ -900,6 +909,16 @@ class Parser {
           break;
         }
       }
+    } else if (!KNOWN_COMMANDS.has(lower) && !this.learnedFunctions.has(lower)) {
+      const nextTok = this.peek();
+      if (
+        this.canStartArg(nextTok) &&
+        !(nextTok.type === 'operator' && (nextTok.value === '+' || nextTok.value === '-'))
+      ) {
+        const suggestion = findClosestCommand(lower);
+        const hint = suggestion ? `. Did you mean '${suggestion}'?` : '';
+        throw new ParseError(`Unknown command '${nameTok.value}'${hint}`, nameTok.line);
+      }
     }
 
     return {
@@ -1202,7 +1221,8 @@ function findClosestCommand(input: string): string | null {
 
 export function parseTurtleScript(
   code: string,
-  file?: string | null
+  file?: string | null,
+  externalArities?: ReadonlyMap<string, number>
 ): { ast: AstNode | null; error: string | null; errorLine: number | null; errorFile?: string | null } {
   try {
     const tokens = tokenize(code, false);
@@ -1239,7 +1259,7 @@ export function parseTurtleScript(
         errorFile: file ?? null,
       };
     }
-    const parser = new Parser(tokens);
+    const parser = new Parser(tokens, externalArities);
     const ast = parser.parse();
     return { ast, error: null, errorLine: null, errorFile: file ?? null };
   } catch (err) {
@@ -1451,6 +1471,7 @@ export class TurtleInterpreter {
   private hooks: RuntimeHooks;
   private stepCount = 0;
   private importedFiles = new Set<string>();
+  private preScannedArities = new Map<string, number>();
   private activeFile: string | null = null;
   private mainFile: string | null = null;
   private importDepth = 0;
@@ -1539,6 +1560,49 @@ export class TurtleInterpreter {
     }
   }
 
+  private async collectImportedFunctionArities(
+    code: string,
+    fromFile: string | null,
+    visited: Set<string>,
+    out: Map<string, number>
+  ): Promise<void> {
+    if (!this.hooks.resolveImport) return;
+    const tokens = tokenize(code, false);
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
+      if (tok.type === 'keyword' && tok.value.toLowerCase() === 'learn') {
+        const nameTok = tokens[i + 1];
+        if (nameTok && (nameTok.type === 'identifier' || nameTok.type === 'command')) {
+          let params = 0;
+          let j = i + 2;
+          while (
+            j < tokens.length &&
+            tokens[j].type !== 'newline' &&
+            !(tokens[j].type === 'punctuation' && tokens[j].value === '{')
+          ) {
+            if (tokens[j].type === 'variable') params++;
+            j++;
+          }
+          const fnKey = nameTok.value.toLowerCase();
+          if (!out.has(fnKey)) out.set(fnKey, params);
+        }
+      } else if (tok.type === 'command' && tok.value.toLowerCase() === 'import') {
+        const argTok = tokens[i + 1];
+        if (argTok && argTok.type === 'string') {
+          const target = argTok.value.trim();
+          if (!target) continue;
+          const resolved = await this.hooks.resolveImport(target, fromFile);
+          if (!resolved.ok || typeof resolved.code !== 'string') continue;
+          const displayName = resolved.path || resolved.filename || target;
+          const key = displayName.replace(/\\/g, '/').toLowerCase();
+          if (visited.has(key)) continue;
+          visited.add(key);
+          await this.collectImportedFunctionArities(resolved.code, displayName, visited, out);
+        }
+      }
+    }
+  }
+
   public async run(code: string, keepWorld = false, sourceFile: string | null = null): Promise<AstNode | null> {
     if (!keepWorld) {
       this.globals.clear();
@@ -1547,14 +1611,35 @@ export class TurtleInterpreter {
     }
     this.stepCount = 0;
     this.importedFiles.clear();
+    this.preScannedArities = new Map<string, number>();
+    if (keepWorld) {
+      this.functions.forEach((fn, key) => {
+        this.preScannedArities.set(key, fn.params.length);
+      });
+    }
     this.importDepth = 0;
     this.mainFile = sourceFile;
     this.activeFile = sourceFile;
+    const preScanVisited = new Set<string>();
     if (sourceFile) {
-      this.importedFiles.add(sourceFile.replace(/\\/g, '/').toLowerCase());
+      const srcKey = sourceFile.replace(/\\/g, '/').toLowerCase();
+      this.importedFiles.add(srcKey);
+      preScanVisited.add(srcKey);
     }
 
-    const { ast, error, errorLine, errorFile } = parseTurtleScript(code, sourceFile);
+    // Pre-scan imported `learn` signatures so calls like `$s = mix $s, "h"` parse without needing parentheses
+    await this.collectImportedFunctionArities(
+      code,
+      sourceFile,
+      preScanVisited,
+      this.preScannedArities
+    );
+
+    const { ast, error, errorLine, errorFile } = parseTurtleScript(
+      code,
+      sourceFile,
+      this.preScannedArities
+    );
     if (error || !ast) {
       this.hooks.onError(error || 'Syntax error', errorLine || 1, errorFile ?? sourceFile);
       return null;
@@ -2105,7 +2190,7 @@ export class TurtleInterpreter {
         }
         this.importedFiles.add(canonicalKey);
 
-        const parsed = parseTurtleScript(resolved.code, displayName);
+        const parsed = parseTurtleScript(resolved.code, displayName, this.preScannedArities);
         if (parsed.error || !parsed.ast) {
           throw new ParseError(parsed.error || 'Syntax error', parsed.errorLine || 1, displayName);
         }
