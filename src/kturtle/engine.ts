@@ -838,16 +838,39 @@ class Parser {
 
   private shouldParseWrappedArgs(expected: number | undefined): boolean {
     if (this.peek().type !== 'punctuation' || this.peek().value !== '(') return false;
+    return this.isWrappedParenCall(this.pos, expected, 0);
+  }
+
+  private isWrappedParenCall(openIdx: number, expected: number | undefined, recDepth: number): boolean {
+    if (recDepth > 16) return false;
+    const openTok = this.tokens[openIdx];
+    if (!openTok || openTok.type !== 'punctuation' || openTok.value !== '(') return false;
     if (expected === undefined || expected <= 1) return true;
+
+    let innerCommasLeft = 0;
+    const innerTok = this.tokens[openIdx + 1];
+    const afterInnerTok = this.tokens[openIdx + 2];
+    if (innerTok && (innerTok.type === 'identifier' || innerTok.type === 'command')) {
+      const innerExpected = this.getExpectedArity(innerTok.value.toLowerCase());
+      if (innerExpected !== undefined && innerExpected >= 2) {
+        const innerIsWrapped =
+          afterInnerTok?.type === 'punctuation' &&
+          afterInnerTok.value === '(' &&
+          this.isWrappedParenCall(openIdx + 2, innerExpected, recDepth + 1);
+        if (!innerIsWrapped) {
+          innerCommasLeft = innerExpected - 1;
+        }
+      }
+    }
 
     let depth = 0;
     let hasTopLevelComma = false;
     let isEmpty = false;
-    for (let i = this.pos; i < this.tokens.length; i++) {
+    for (let i = openIdx; i < this.tokens.length; i++) {
       const t = this.tokens[i];
       if (t.type === 'punctuation' && t.value === '(') {
         depth++;
-        if (i === this.pos && this.tokens[i + 1]?.type === 'punctuation' && this.tokens[i + 1].value === ')') {
+        if (i === openIdx && this.tokens[i + 1]?.type === 'punctuation' && this.tokens[i + 1].value === ')') {
           isEmpty = true;
           break;
         }
@@ -855,8 +878,12 @@ class Parser {
         depth--;
         if (depth === 0) break;
       } else if (depth === 1 && t.type === 'punctuation' && t.value === ',') {
-        hasTopLevelComma = true;
-        break;
+        if (innerCommasLeft > 0) {
+          innerCommasLeft--;
+        } else {
+          hasTopLevelComma = true;
+          break;
+        }
       } else if (t.type === 'eof') {
         break;
       }

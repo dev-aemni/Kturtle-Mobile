@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   FileText,
+  FilePlus,
   Folder,
   FolderOpen,
+  Check,
   Save,
   Play,
   Pause,
@@ -478,6 +480,9 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
   const [hadCanvasDrawing, setHadCanvasDrawing] = useState(Boolean(snap?.hadCanvasDrawing));
   const [projectsOpen, setProjectsOpen] = useState(false);
   const [scriptsDrawerOpen, setScriptsDrawerOpen] = useState(false);
+  const [tabNewFileOpen, setTabNewFileOpen] = useState(false);
+  const [tabNewFileName, setTabNewFileName] = useState('');
+  const [draftDirtyIds, setDraftDirtyIds] = useState<Record<string, boolean>>({});
   const [saveAsOpen, setSaveAsOpen] = useState(false);
   const [directionOpen, setDirectionOpen] = useState(false);
   const [colorOpen, setColorOpen] = useState(false);
@@ -522,6 +527,11 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
   const activeFolderRef = useRef<string>(activeFolder);
   const filenameRef = useRef<string>(filename);
   const edgeSwipeRef = useRef<{ x: number; y: number } | null>(null);
+  const draftsRef = useRef<
+    Record<string, { code: string; undoStack: string[]; redoStack: string[]; dirty: boolean }>
+  >({});
+  const activeTabElRef = useRef<HTMLButtonElement | null>(null);
+  const tabNewFileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     savedProjectsRef.current = savedProjects;
@@ -632,6 +642,48 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
     syntaxHighlight,
   ]);
 
+  const markDraftDirty = useCallback((projectId: string | null, isDirty: boolean) => {
+    if (!projectId) return;
+    setDraftDirtyIds((prev) => {
+      if (Boolean(prev[projectId]) === isDirty) return prev;
+      if (!isDirty) {
+        const next = { ...prev };
+        delete next[projectId];
+        return next;
+      }
+      return { ...prev, [projectId]: true };
+    });
+  }, []);
+
+  const clearDraft = useCallback((projectId: string | null | undefined) => {
+    if (!projectId) return;
+    delete draftsRef.current[projectId];
+    setDraftDirtyIds((prev) => {
+      if (!(projectId in prev)) return prev;
+      const next = { ...prev };
+      delete next[projectId];
+      return next;
+    });
+  }, []);
+
+  const stashCurrentDraft = useCallback(() => {
+    if (!activeProjectId) return;
+    if (dirty || draftsRef.current[activeProjectId]) {
+      draftsRef.current[activeProjectId] = { code, undoStack, redoStack, dirty };
+      markDraftDirty(activeProjectId, dirty);
+    }
+  }, [activeProjectId, code, dirty, markDraftDirty, redoStack, undoStack]);
+
+  useEffect(() => {
+    activeTabElRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [activeProjectId, activeFolder]);
+
+  useEffect(() => {
+    if (tabNewFileOpen) {
+      requestAnimationFrame(() => tabNewFileInputRef.current?.focus());
+    }
+  }, [tabNewFileOpen]);
+
   const updateCode = useCallback(
     (nextCode: string, recordUndo = true) => {
       if (nextCode === code) return;
@@ -641,8 +693,9 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
       }
       setCode(nextCode);
       setDirty(true);
+      markDraftDirty(activeProjectId, true);
     },
-    [code]
+    [activeProjectId, code, markDraftDirty]
   );
 
   const handleUndo = useCallback(() => {
@@ -652,7 +705,8 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
     setRedoStack((r) => [...r.slice(-19), code]);
     setCode(prev);
     setDirty(true);
-  }, [code, undoStack]);
+    markDraftDirty(activeProjectId, true);
+  }, [activeProjectId, code, markDraftDirty, undoStack]);
 
   const handleRedo = useCallback(() => {
     if (redoStack.length === 0) return;
@@ -661,7 +715,8 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
     setUndoStack((s) => [...s.slice(-19), code]);
     setCode(next);
     setDirty(true);
-  }, [code, redoStack]);
+    markDraftDirty(activeProjectId, true);
+  }, [activeProjectId, code, markDraftDirty, redoStack]);
 
   const insertAtCursor = useCallback(
     (snippet: string) => {
@@ -877,9 +932,10 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
             (p) => getProjectRelPath(p).toLowerCase() === lowerTarget
           );
           if (inMemory) {
+            const draft = draftsRef.current[inMemory.id];
             return {
               ok: true,
-              code: inMemory.code,
+              code: draft ? draft.code : inMemory.code,
               filename: ensureTurtleFilename(inMemory.name),
               path: targetRel,
             };
@@ -1084,6 +1140,7 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
     setFilename(saved.name);
     setActiveFolder(normalizeRelFolder(saved.folder));
     setDirty(false);
+    clearDraft(saved.id);
     pushRecentItem({ name: saved.name, source: 'project', id: saved.id });
     setOpenMenu(null);
     setActiveSubmenuLabel(null);
@@ -1098,7 +1155,7 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
           : `Saved "${saved.name}"`
       );
     });
-  }, [activeFolder, activeProjectId, code, filename, flashNotice, pushRecentItem]);
+  }, [activeFolder, activeProjectId, clearDraft, code, filename, flashNotice, pushRecentItem]);
 
   const handleSaveAsSubmit = (newName: string) => {
     const { projects, saved } = upsertProject(
@@ -1114,6 +1171,7 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
     setFilename(saved.name);
     setActiveFolder(normalizeRelFolder(saved.folder));
     setDirty(false);
+    clearDraft(saved.id);
     pushRecentItem({ name: saved.name, source: 'project', id: saved.id });
     setSaveAsOpen(false);
     void exportTurtleFile(saved.name, code, saved.folder).then((res) => {
@@ -1133,25 +1191,40 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
   };
 
   const performOpenSavedProject = (proj: SavedProject) => {
+    const targetFolder = normalizeRelFolder(proj.folder);
+    const sameFolder = targetFolder === normalizeRelFolder(activeFolder);
+    const draft = draftsRef.current[proj.id];
     handleAbort();
     setActiveProjectId(proj.id);
     setFilename(proj.name);
-    setActiveFolder(normalizeRelFolder(proj.folder));
-    setCode(proj.code);
-    setUndoStack([]);
-    setRedoStack([]);
-    setDirty(false);
+    setActiveFolder(targetFolder);
+    setCode(draft ? draft.code : proj.code);
+    setUndoStack(draft ? draft.undoStack : []);
+    setRedoStack(draft ? draft.redoStack : []);
+    setDirty(draft ? draft.dirty : false);
     setErrorState(null);
     setProjectsOpen(false);
     setShowEditor(true);
-    setHadCanvasDrawing(false);
     pushRecentItem({ name: proj.name, source: 'project', id: proj.id });
     if (canvasMode === 'full') setCanvasMode('half');
-    getInterpreter().resetWorld();
+    if (!sameFolder) {
+      setHadCanvasDrawing(false);
+      getInterpreter().resetWorld();
+    }
   };
 
   const handleOpenSavedProject = (proj: SavedProject) => {
-    guardUnsaved(() => performOpenSavedProject(proj));
+    if (proj.id === activeProjectId) {
+      setProjectsOpen(false);
+      setScriptsDrawerOpen(false);
+      return;
+    }
+    if (!activeProjectId && dirty && code.trim().length > 0) {
+      guardUnsaved(() => performOpenSavedProject(proj));
+      return;
+    }
+    stashCurrentDraft();
+    performOpenSavedProject(proj);
   };
 
   const performCreateFileInFolder = (rawName: string, folder: string) => {
@@ -1187,7 +1260,6 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
     setDirty(false);
     setErrorState(null);
     setShowEditor(true);
-    setHadCanvasDrawing(false);
     setScriptsDrawerOpen(false);
     if (canvasMode === 'full') setCanvasMode('half');
     pushRecentItem({ name: saved.name, source: 'project', id: saved.id });
@@ -1196,7 +1268,12 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
   };
 
   const handleCreateFileInFolder = (rawName: string, folder: string) => {
-    guardUnsaved(() => performCreateFileInFolder(rawName, folder));
+    if (!activeProjectId && dirty && code.trim().length > 0) {
+      guardUnsaved(() => performCreateFileInFolder(rawName, folder));
+      return;
+    }
+    stashCurrentDraft();
+    performCreateFileInFolder(rawName, folder);
   };
 
   const handleCreateFolderInWorkspace = (relFolder: string) => {
@@ -1224,6 +1301,7 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
     const target = savedProjects.find((p) => p.id === id);
     const next = deleteProject(savedProjects, id);
     setSavedProjects(next);
+    clearDraft(id);
     if (activeProjectId === id) setActiveProjectId(null);
     if (target) void deleteNativeScript(target.name, target.folder);
   };
@@ -1274,6 +1352,9 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
     } = deleteFolderInWorkspace(savedProjects, folders, targetNorm);
     setSavedProjects(nextProj);
     setFolders(nextFolders);
+    for (const dp of deletedProjects) {
+      clearDraft(dp.id);
+    }
     if (activeProjectId && deletedProjects.some((p) => p.id === activeProjectId)) {
       setActiveProjectId(null);
     }
@@ -2595,13 +2676,187 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
             }
           >
             <div
-              className={`min-h-[22px] py-0.5 shrink-0 border-b px-1.5 flex items-center justify-between text-[11px] ${paneHeader}`}
+              className={`min-h-[28px] shrink-0 border-b flex items-stretch gap-0.5 pl-1 pr-1 text-[11px] ${paneHeader}`}
             >
-              <span className="font-medium">Editor</span>
+              <button
+                type="button"
+                onClick={() => setScriptsDrawerOpen(true)}
+                title="Open Workspace Files"
+                className={`shrink-0 my-0.5 px-1.5 rounded-[2px] flex items-center gap-1 max-w-[110px] transition-colors ${
+                  darkMode
+                    ? 'text-[#9bd6ff] hover:bg-[#3daee9]/20'
+                    : 'text-[#154c73] hover:bg-[#3daee9]/15'
+                }`}
+              >
+                {normalizeRelFolder(activeFolder) ? (
+                  <>
+                    <FolderOpen className="w-3 h-3 shrink-0" />
+                    <span className="truncate font-medium">
+                      {normalizeRelFolder(activeFolder).split('/').pop()}/
+                    </span>
+                  </>
+                ) : (
+                  <Folder className="w-3 h-3 shrink-0" />
+                )}
+              </button>
+
+              <div className="flex-1 min-w-0 flex items-stretch overflow-x-auto no-scrollbar">
+                {(() => {
+                  const normFolder = normalizeRelFolder(activeFolder);
+                  const folderTabs = normFolder
+                    ? savedProjects
+                        .filter((p) => normalizeRelFolder(p.folder) === normFolder)
+                        .sort((a, b) =>
+                          a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
+                        )
+                    : activeProjectId
+                      ? savedProjects
+                          .filter((p) => normalizeRelFolder(p.folder) === '')
+                          .sort((a, b) =>
+                            a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
+                          )
+                      : [];
+                  const hasActiveInTabs = folderTabs.some((p) => p.id === activeProjectId);
+                  return (
+                    <>
+                      {!hasActiveInTabs && (
+                        <button
+                          ref={(el) => {
+                            activeTabElRef.current = el;
+                          }}
+                          type="button"
+                          className={`shrink-0 px-2 flex items-center gap-1 border-b-2 border-[#3daee9] font-medium whitespace-nowrap ${
+                            darkMode
+                              ? 'bg-[#232629] text-[#eff0f1]'
+                              : 'bg-white text-[#232629]'
+                          }`}
+                        >
+                          <span className="max-w-[140px] truncate">
+                            {ensureTurtleFilename(filename)}
+                          </span>
+                          {dirty && (
+                            <span
+                              className="w-1.5 h-1.5 rounded-full bg-[#3daee9] shrink-0"
+                              title="Unsaved changes"
+                            />
+                          )}
+                        </button>
+                      )}
+                      {folderTabs.map((proj) => {
+                        const isActive = proj.id === activeProjectId;
+                        const isTabDirty = isActive ? dirty : Boolean(draftDirtyIds[proj.id]);
+                        return (
+                          <button
+                            key={proj.id}
+                            ref={
+                              isActive
+                                ? (el) => {
+                                    activeTabElRef.current = el;
+                                  }
+                                : undefined
+                            }
+                            type="button"
+                            onClick={() => handleOpenSavedProject(proj)}
+                            className={`shrink-0 px-2 flex items-center gap-1 border-b-2 transition-colors whitespace-nowrap ${
+                              isActive
+                                ? darkMode
+                                  ? 'border-[#3daee9] bg-[#232629] text-[#eff0f1] font-medium'
+                                  : 'border-[#3daee9] bg-white text-[#232629] font-medium'
+                                : darkMode
+                                  ? 'border-transparent text-[#9ea7ad] hover:text-[#eff0f1] hover:bg-[#3daee9]/10'
+                                  : 'border-transparent text-[#5f6970] hover:text-[#232629] hover:bg-[#3daee9]/10'
+                            }`}
+                          >
+                            <span className="max-w-[130px] truncate">
+                              {ensureTurtleFilename(proj.name)}
+                            </span>
+                            {isTabDirty && (
+                              <span
+                                className="w-1.5 h-1.5 rounded-full bg-[#3daee9] shrink-0"
+                                title="Unsaved changes"
+                              />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </>
+                  );
+                })()}
+
+                {tabNewFileOpen ? (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const clean = tabNewFileName.trim();
+                      if (clean) {
+                        handleCreateFileInFolder(clean, activeFolder);
+                      }
+                      setTabNewFileName('');
+                      setTabNewFileOpen(false);
+                    }}
+                    className="shrink-0 flex items-center gap-0.5 px-1"
+                  >
+                    <input
+                      ref={tabNewFileInputRef}
+                      type="text"
+                      value={tabNewFileName}
+                      onChange={(e) => setTabNewFileName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          setTabNewFileName('');
+                          setTabNewFileOpen(false);
+                        }
+                      }}
+                      placeholder="name.turtle"
+                      className={`w-[100px] h-[20px] px-1.5 text-[11px] rounded-[2px] border focus:outline-none focus:border-[#3daee9] ${
+                        darkMode
+                          ? 'bg-[#1f2326] border-[#4d5359] text-[#eff0f1]'
+                          : 'bg-white border-[#bfc4c8] text-[#232629]'
+                      }`}
+                    />
+                    <button
+                      type="submit"
+                      className="p-0.5 rounded hover:bg-[#3daee9]/20 text-[#3daee9]"
+                      aria-label="Create file"
+                    >
+                      <Check className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTabNewFileName('');
+                        setTabNewFileOpen(false);
+                      }}
+                      className="p-0.5 rounded hover:bg-[#3daee9]/20 text-[#7f8c8d]"
+                      aria-label="Cancel new file"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </form>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTabNewFileName('');
+                      setTabNewFileOpen(true);
+                    }}
+                    className="shrink-0 my-0.5 px-1.5 rounded-[2px] flex items-center justify-center hover:bg-[#3daee9]/20 text-[#7f8c8d] hover:text-[#3daee9]"
+                    title={
+                      normalizeRelFolder(activeFolder)
+                        ? `New file in ${normalizeRelFolder(activeFolder)}/`
+                        : 'New file'
+                    }
+                    aria-label="New file"
+                  >
+                    <FilePlus className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+
               <button
                 type="button"
                 onClick={handleCloseEditor}
-                className="p-0.5 rounded hover:bg-[#3daee9]/20 text-[#7f8c8d] hover:text-[#3daee9]"
+                className="shrink-0 self-center p-0.5 rounded hover:bg-[#3daee9]/20 text-[#7f8c8d] hover:text-[#3daee9]"
                 aria-label="Close Editor"
               >
                 <X className="w-3 h-3" />
