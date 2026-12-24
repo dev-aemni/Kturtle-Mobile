@@ -745,6 +745,35 @@ class Parser {
     return true;
   }
 
+  private shouldParseWrappedArgs(expected: number | undefined): boolean {
+    if (this.peek().type !== 'punctuation' || this.peek().value !== '(') return false;
+    if (expected === undefined || expected <= 1) return true;
+
+    let depth = 0;
+    let hasTopLevelComma = false;
+    let isEmpty = false;
+    for (let i = this.pos; i < this.tokens.length; i++) {
+      const t = this.tokens[i];
+      if (t.type === 'punctuation' && t.value === '(') {
+        depth++;
+        if (i === this.pos && this.tokens[i + 1]?.type === 'punctuation' && this.tokens[i + 1].value === ')') {
+          isEmpty = true;
+          break;
+        }
+      } else if (t.type === 'punctuation' && t.value === ')') {
+        depth--;
+        if (depth === 0) break;
+      } else if (depth === 1 && t.type === 'punctuation' && t.value === ',') {
+        hasTopLevelComma = true;
+        break;
+      } else if (t.type === 'eof') {
+        break;
+      }
+    }
+
+    return isEmpty || hasTopLevelComma;
+  }
+
   private parseCall(isStatement: boolean): AstNode {
     const nameTok = this.next();
     const lower = nameTok.value.toLowerCase();
@@ -752,8 +781,8 @@ class Parser {
     const expected = this.getExpectedArity(lower);
     const args: AstNode[] = [];
 
-    if (this.peek().type === 'punctuation' && this.peek().value === '(' && !isStatement) {
-      // Allow optional parenthesized call in expression position
+    if (!isStatement && this.shouldParseWrappedArgs(expected)) {
+      // Allow optional parenthesized call in expression position (e.g. mod(a, b) or sin(x))
       this.next();
       if (!(this.peek().type === 'punctuation' && this.peek().value === ')')) {
         args.push(this.parseExpression());

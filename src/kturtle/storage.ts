@@ -147,6 +147,14 @@ export type SaveFolderKind = 'images' | 'scripts';
 export const STORAGE_IMAGES_DIR = '/sdcard/Kturtle/Kturtle';
 export const STORAGE_SCRIPTS_DIR = '/sdcard/Kturtle/Scripts';
 
+export interface DiskScriptEntry {
+  name: string;
+  filename: string;
+  code: string;
+  updatedAt: number;
+  path: string;
+}
+
 interface NativeFilesBridge {
   saveFile: (options: {
     filename: string;
@@ -155,6 +163,17 @@ interface NativeFilesBridge {
     folder?: SaveFolderKind;
     overwrite?: boolean;
   }) => Promise<{ ok?: boolean; path?: string; needsPermission?: boolean; error?: string }>;
+  listScripts?: () => Promise<{ ok?: boolean; scripts?: DiskScriptEntry[]; hasAccess?: boolean }>;
+  deleteScript?: (options: { filename: string }) => Promise<{ ok?: boolean }>;
+  renameScript?: (options: {
+    oldFilename: string;
+    newFilename: string;
+    code: string;
+  }) => Promise<{ ok?: boolean }>;
+  copyImageToClipboard?: (options: {
+    base64: string;
+    mimeType: string;
+  }) => Promise<{ ok?: boolean; error?: string }>;
   getStorageStatus?: () => Promise<{ hasAccess?: boolean; imagesDir?: string; scriptsDir?: string }>;
   requestStorageAccess?: () => Promise<{ hasAccess?: boolean; openedSettings?: boolean }>;
 }
@@ -202,6 +221,98 @@ export async function requestNativeStorageAccess(): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+export async function listNativeScripts(): Promise<DiskScriptEntry[]> {
+  const bridge = getNativeFilesBridge();
+  if (!bridge || typeof bridge.listScripts !== 'function') return [];
+  try {
+    const res = await bridge.listScripts();
+    if (!res?.ok || !Array.isArray(res.scripts)) return [];
+    return res.scripts.filter(
+      (s): s is DiskScriptEntry =>
+        Boolean(s) &&
+        typeof s.name === 'string' &&
+        typeof s.code === 'string' &&
+        s.name.trim().length > 0
+    );
+  } catch {
+    return [];
+  }
+}
+
+export async function deleteNativeScript(name: string): Promise<boolean> {
+  const bridge = getNativeFilesBridge();
+  if (!bridge || typeof bridge.deleteScript !== 'function') return false;
+  try {
+    const res = await bridge.deleteScript({
+      filename: sanitizeExportFilename(name, '.turtle'),
+    });
+    return Boolean(res?.ok);
+  } catch {
+    return false;
+  }
+}
+
+export async function renameNativeScript(
+  oldName: string,
+  newName: string,
+  code: string
+): Promise<boolean> {
+  const bridge = getNativeFilesBridge();
+  if (!bridge || typeof bridge.renameScript !== 'function') return false;
+  try {
+    const res = await bridge.renameScript({
+      oldFilename: sanitizeExportFilename(oldName, '.turtle'),
+      newFilename: sanitizeExportFilename(newName, '.turtle'),
+      code,
+    });
+    return Boolean(res?.ok);
+  } catch {
+    return false;
+  }
+}
+
+export function mergeDiskScriptsIntoProjects(
+  projects: SavedProject[],
+  diskScripts: DiskScriptEntry[]
+): { projects: SavedProject[]; changed: boolean } {
+  if (diskScripts.length === 0) return { projects, changed: false };
+  const byName = new Map<string, SavedProject>();
+  for (const p of projects) {
+    byName.set(p.name.toLowerCase(), p);
+  }
+
+  let changed = false;
+  for (const d of diskScripts) {
+    const cleanName = d.name.trim();
+    if (!cleanName) continue;
+    const key = cleanName.toLowerCase();
+    const existing = byName.get(key);
+    const ts = typeof d.updatedAt === 'number' && Number.isFinite(d.updatedAt) ? d.updatedAt : Date.now();
+    if (!existing) {
+      const slug = key.replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'script';
+      byName.set(key, {
+        id: `disk_${slug}_${Math.abs(ts % 100000)}`,
+        name: cleanName,
+        code: d.code,
+        updatedAt: ts,
+      });
+      changed = true;
+    } else if (ts > existing.updatedAt + 1000 && d.code !== existing.code) {
+      byName.set(key, {
+        ...existing,
+        code: d.code,
+        updatedAt: ts,
+      });
+      changed = true;
+    }
+  }
+
+  if (!changed) return { projects, changed: false };
+  const merged = Array.from(byName.values()).sort((a, b) => b.updatedAt - a.updatedAt);
+  persistProjects(merged);
+  return { projects: merged, changed: true };
 }
 
 export function sanitizeExportFilename(raw: string, ext: string): string {
@@ -370,4 +481,42 @@ export async function downloadDataUrl(
 
 export function exportTurtleFile(name: string, code: string): Promise<DownloadResult> {
   return downloadAppFile(name, '.turtle', code, 'text/plain;charset=utf-8', 'scripts', true);
+}
+
+export async function copyCanvasImageToClipboard(
+  canvas: HTMLCanvasElement
+): Promise<{ ok: boolean; reason?: string }> {
+  const nativeFiles = getNativeFilesBridge();
+  if (nativeFiles && typeof nativeFiles.copyImageToClipboard === 'function') {
+    try {
+      const dataUrl = canvas.toDataURL('image/png');
+      const idx = dataUrl.indexOf(',');
+      const base64 = idx !== -1 ? dataUrl.slice(idx + 1) : dataUrl;
+      const res = await nativeFiles.copyImageToClipboard({
+        base64,
+        mimeType: 'image/png',
+      });
+      return res?.ok ? { ok: true } : { ok: false, reason: res?.error };
+    } catch {
+      return { ok: false };
+    }
+  }
+
+  try {
+    if (
+      typeof ClipboardItem === 'undefined' ||
+      !navigator.clipboard ||
+      typeof navigator.clipboard.write !== 'function'
+    ) {
+      return { ok: false, reason: 'Clipboard image copy is not supported in this browser' };
+    }
+    const blob = await new Promise<Blob | null>((resolve) => {
+      canvas.toBlob((b) => resolve(b), 'image/png');
+    });
+    if (!blob) return { ok: false, reason: 'Could not capture canvas image' };
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+    return { ok: true };
+  } catch {
+    return { ok: false, reason: 'Clipboard permission denied' };
+  }
 }

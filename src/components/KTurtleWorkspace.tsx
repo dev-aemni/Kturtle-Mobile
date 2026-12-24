@@ -32,14 +32,19 @@ import {
 } from '../kturtle/engine';
 import { TURTLE_EXAMPLES } from '../kturtle/examples';
 import {
-  deleteProject,
   buildTimestampedImageName,
+  copyCanvasImageToClipboard,
+  deleteNativeScript,
+  deleteProject,
   downloadAppFile,
   downloadDataUrl,
   exportTurtleFile,
+  listNativeScripts,
   loadSavedProjects,
   loadWorkspaceSnapshot,
+  mergeDiskScriptsIntoProjects,
   RecentItem,
+  renameNativeScript,
   renameProject,
   SavedProject,
   saveWorkspaceSnapshot,
@@ -1065,6 +1070,39 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
     );
   };
 
+  const syncDiskScripts = useCallback(() => {
+    void listNativeScripts().then((diskScripts) => {
+      if (diskScripts.length === 0) return;
+      setSavedProjects((prev) => {
+        const { projects, changed } = mergeDiskScriptsIntoProjects(prev, diskScripts);
+        return changed ? projects : prev;
+      });
+    });
+  }, []);
+
+  useEffect(() => {
+    syncDiskScripts();
+    window.addEventListener('focus', syncDiskScripts);
+    document.addEventListener('visibilitychange', syncDiskScripts);
+    return () => {
+      window.removeEventListener('focus', syncDiskScripts);
+      document.removeEventListener('visibilitychange', syncDiskScripts);
+    };
+  }, [syncDiskScripts]);
+
+  const handleCopyCanvasImage = () => {
+    const canvas = canvasRef.current;
+    setOpenMenu(null);
+    if (!canvas) return;
+    void copyCanvasImageToClipboard(canvas).then((res) => {
+      flashNotice(
+        res.ok
+          ? 'Copied output image to clipboard'
+          : res.reason || 'Could not copy image to clipboard'
+      );
+    });
+  };
+
   const handleExportCanvasSvg = () => {
     const svg = buildSvgFromCommands(
       drawLogRef.current,
@@ -1577,6 +1615,7 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
           action: () => handleCanvasModeChange(canvasMode === 'full' ? 'half' : 'full'),
         },
         { sep: true },
+        { label: 'Copy output image to clipboard', action: handleCopyCanvasImage },
         { label: 'Export to Image (PNG)...', action: handleExportCanvasPng },
         { label: 'Export to Drawing (SVG)...', action: handleExportCanvasSvg },
         { label: 'Print Canvas...', action: handlePrintCanvas },
@@ -2503,15 +2542,23 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
           darkMode={darkMode}
           onOpen={handleOpenSavedProject}
           onDelete={(id) => {
+            const target = savedProjects.find((p) => p.id === id);
             const next = deleteProject(savedProjects, id);
             setSavedProjects(next);
             if (activeProjectId === id) setActiveProjectId(null);
+            if (target) void deleteNativeScript(target.name);
           }}
           onRename={(id, newName) => {
+            const target = savedProjects.find((p) => p.id === id);
+            const clean = newName.trim();
             const next = renameProject(savedProjects, id, newName);
             setSavedProjects(next);
-            if (activeProjectId === id && newName.trim()) setFilename(newName.trim());
+            if (activeProjectId === id && clean) setFilename(clean);
+            if (target && clean && target.name !== clean) {
+              void renameNativeScript(target.name, clean, target.code);
+            }
           }}
+          onRefreshScripts={syncDiskScripts}
           onClose={() => setProjectsOpen(false)}
         />
       )}

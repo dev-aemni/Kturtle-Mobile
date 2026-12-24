@@ -344,6 +344,18 @@ jobs:
                   )
               manifest_file.write_text(mf_text, encoding="utf-8")
 
+          # 7b. Ensure FileProvider file_paths.xml allows cache-path (for copying canvas images to clipboard)
+          file_paths_xml = res / "xml" / "file_paths.xml"
+          if file_paths_xml.exists():
+              fp_text = file_paths_xml.read_text(encoding="utf-8")
+              if "<cache-path" not in fp_text and "</paths>" in fp_text:
+                  fp_text = fp_text.replace(
+                      "</paths>",
+                      '    <cache-path name="kturtle_cache" path="." />\n</paths>',
+                      1,
+                  )
+                  file_paths_xml.write_text(fp_text, encoding="utf-8")
+
           # 8. Install native KturtleAssistantPlugin + patch MainActivity.java (registerPlugin + setTextZoom(100))
           main_activity_candidates = list(pathlib.Path("android/app/src/main/java").rglob("MainActivity.java"))
           if main_activity_candidates:
@@ -844,10 +856,14 @@ jobs:
 
               import android.Manifest;
               import android.app.Activity;
+              import android.content.ClipData;
+              import android.content.ClipboardManager;
               import android.content.ContentResolver;
               import android.content.ContentValues;
+              import android.content.Context;
               import android.content.Intent;
               import android.content.pm.PackageManager;
+              import android.database.Cursor;
               import android.media.MediaScannerConnection;
               import android.net.Uri;
               import android.os.Build;
@@ -857,14 +873,23 @@ jobs:
               import android.util.Base64;
               import androidx.core.app.ActivityCompat;
               import androidx.core.content.ContextCompat;
+              import androidx.core.content.FileProvider;
+              import com.getcapacitor.JSArray;
               import com.getcapacitor.JSObject;
               import com.getcapacitor.Plugin;
               import com.getcapacitor.PluginCall;
               import com.getcapacitor.PluginMethod;
               import com.getcapacitor.annotation.CapacitorPlugin;
+              import java.io.ByteArrayOutputStream;
               import java.io.File;
+              import java.io.FileInputStream;
               import java.io.FileOutputStream;
+              import java.io.InputStream;
               import java.io.OutputStream;
+              import java.nio.charset.StandardCharsets;
+              import java.util.HashSet;
+              import java.util.Locale;
+              import java.util.Set;
               import java.util.concurrent.ExecutorService;
               import java.util.concurrent.Executors;
 
@@ -874,6 +899,7 @@ jobs:
                   private static final String IMAGES_SUBDIR = "Kturtle/Kturtle";
                   private static final String SCRIPTS_SUBDIR = "Kturtle/Scripts";
                   private static final int REQ_LEGACY_STORAGE = 4401;
+                  private static final int MAX_SCRIPT_BYTES = 512 * 1024;
 
                   private static String sanitizeName(String raw) {
                       String name = raw != null ? raw.replaceAll("[<>:\"/\\\\|?*\\x00-\\x1f]", "_").trim() : "";
@@ -1066,6 +1092,284 @@ jobs:
                               }
                           }
                       });
+                  }
+
+                  private static String readUtf8Capped(InputStream is) throws Exception {
+                      ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                      byte[] buf = new byte[4096];
+                      int total = 0;
+                      int n;
+                      while ((n = is.read(buf)) != -1) {
+                          int remaining = MAX_SCRIPT_BYTES - total;
+                          if (remaining <= 0) break;
+                          int toWrite = Math.min(n, remaining);
+                          bos.write(buf, 0, toWrite);
+                          total += toWrite;
+                      }
+                      return new String(bos.toByteArray(), StandardCharsets.UTF_8);
+                  }
+
+                  private static String stripTurtleExt(String filename) {
+                      if (filename == null) return "untitled";
+                      if (filename.toLowerCase(Locale.ROOT).endsWith(".turtle")) {
+                          return filename.substring(0, filename.length() - 7);
+                      }
+                      return filename;
+                  }
+
+                  @PluginMethod
+                  public void listScripts(final PluginCall call) {
+                      EXECUTOR.execute(new Runnable() {
+                          @Override
+                          public void run() {
+                              JSObject ret = new JSObject();
+                              JSArray list = new JSArray();
+                              Set<String> seen = new HashSet<>();
+                              boolean hasAccess = hasFullStorageAccess();
+                              try {
+                                  if (hasAccess) {
+                                      File dir = new File(Environment.getExternalStorageDirectory(), SCRIPTS_SUBDIR);
+                                      File[] files = dir.isDirectory() ? dir.listFiles() : null;
+                                      if (files != null) {
+                                          for (File f : files) {
+                                              if (!f.isFile()) continue;
+                                              String fn = f.getName();
+                                              if (!fn.toLowerCase(Locale.ROOT).endsWith(".turtle")) continue;
+                                              String baseName = stripTurtleExt(fn).trim();
+                                              if (baseName.isEmpty()) continue;
+                                              String key = baseName.toLowerCase(Locale.ROOT);
+                                              if (seen.contains(key)) continue;
+                                              try (FileInputStream fis = new FileInputStream(f)) {
+                                                  String code = readUtf8Capped(fis);
+                                                  JSObject item = new JSObject();
+                                                  item.put("name", baseName);
+                                                  item.put("filename", fn);
+                                                  item.put("code", code);
+                                                  item.put("updatedAt", f.lastModified());
+                                                  item.put("path", "/sdcard/" + SCRIPTS_SUBDIR + "/" + fn);
+                                                  list.put(item);
+                                                  seen.add(key);
+                                              } catch (Exception ignored) {
+                                                  // Skip unreadable file
+                                              }
+                                          }
+                                      }
+                                  } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                      ContentResolver resolver = getContext().getContentResolver();
+                                      String relPath = Environment.DIRECTORY_DOCUMENTS + "/" + SCRIPTS_SUBDIR + "/";
+                                      Uri uri = MediaStore.Files.getContentUri("external");
+                                      String[] projection = new String[] {
+                                          MediaStore.MediaColumns._ID,
+                                          MediaStore.MediaColumns.DISPLAY_NAME,
+                                          MediaStore.MediaColumns.DATE_MODIFIED
+                                      };
+                                      String sel = MediaStore.MediaColumns.RELATIVE_PATH + "=?";
+                                      try (Cursor cursor = resolver.query(uri, projection, sel, new String[] { relPath }, null)) {
+                                          if (cursor != null) {
+                                              int idCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID);
+                                              int nameCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME);
+                                              int modCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED);
+                                              while (cursor.moveToNext()) {
+                                                  String fn = cursor.getString(nameCol);
+                                                  if (fn == null || !fn.toLowerCase(Locale.ROOT).endsWith(".turtle")) continue;
+                                                  String baseName = stripTurtleExt(fn).trim();
+                                                  if (baseName.isEmpty()) continue;
+                                                  String key = baseName.toLowerCase(Locale.ROOT);
+                                                  if (seen.contains(key)) continue;
+                                                  long id = cursor.getLong(idCol);
+                                                  long modMs = cursor.getLong(modCol) * 1000L;
+                                                  Uri itemUri = Uri.withAppendedPath(uri, String.valueOf(id));
+                                                  try (InputStream is = resolver.openInputStream(itemUri)) {
+                                                      if (is == null) continue;
+                                                      String code = readUtf8Capped(is);
+                                                      JSObject item = new JSObject();
+                                                      item.put("name", baseName);
+                                                      item.put("filename", fn);
+                                                      item.put("code", code);
+                                                      item.put("updatedAt", modMs > 0 ? modMs : System.currentTimeMillis());
+                                                      item.put("path", relPath + fn);
+                                                      list.put(item);
+                                                      seen.add(key);
+                                                  } catch (Exception ignored) {
+                                                      // Skip unreadable entry
+                                                  }
+                                              }
+                                          }
+                                      }
+                                  } else {
+                                      File baseDir = getContext().getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS);
+                                      File dir = baseDir != null ? new File(baseDir, SCRIPTS_SUBDIR) : null;
+                                      File[] files = (dir != null && dir.isDirectory()) ? dir.listFiles() : null;
+                                      if (files != null) {
+                                          for (File f : files) {
+                                              if (!f.isFile()) continue;
+                                              String fn = f.getName();
+                                              if (!fn.toLowerCase(Locale.ROOT).endsWith(".turtle")) continue;
+                                              String baseName = stripTurtleExt(fn).trim();
+                                              if (baseName.isEmpty()) continue;
+                                              String key = baseName.toLowerCase(Locale.ROOT);
+                                              if (seen.contains(key)) continue;
+                                              try (FileInputStream fis = new FileInputStream(f)) {
+                                                  String code = readUtf8Capped(fis);
+                                                  JSObject item = new JSObject();
+                                                  item.put("name", baseName);
+                                                  item.put("filename", fn);
+                                                  item.put("code", code);
+                                                  item.put("updatedAt", f.lastModified());
+                                                  item.put("path", f.getAbsolutePath());
+                                                  list.put(item);
+                                                  seen.add(key);
+                                              } catch (Exception ignored) {
+                                                  // Skip unreadable file
+                                              }
+                                          }
+                                      }
+                                  }
+                                  ret.put("ok", true);
+                                  ret.put("hasAccess", hasAccess);
+                                  ret.put("scripts", list);
+                              } catch (Exception e) {
+                                  ret.put("ok", false);
+                                  ret.put("hasAccess", hasAccess);
+                                  ret.put("scripts", list);
+                              }
+                              call.resolve(ret);
+                          }
+                      });
+                  }
+
+                  @PluginMethod
+                  public void deleteScript(final PluginCall call) {
+                      EXECUTOR.execute(new Runnable() {
+                          @Override
+                          public void run() {
+                              JSObject ret = new JSObject();
+                              try {
+                                  String safeName = sanitizeName(call.getString("filename", ""));
+                                  boolean deleted = false;
+                                  if (hasFullStorageAccess()) {
+                                      File f = new File(new File(Environment.getExternalStorageDirectory(), SCRIPTS_SUBDIR), safeName);
+                                      if (f.exists()) deleted = f.delete();
+                                  } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                      ContentResolver resolver = getContext().getContentResolver();
+                                      String relPath = Environment.DIRECTORY_DOCUMENTS + "/" + SCRIPTS_SUBDIR + "/";
+                                      Uri uri = MediaStore.Files.getContentUri("external");
+                                      String sel = MediaStore.MediaColumns.DISPLAY_NAME + "=? AND " + MediaStore.MediaColumns.RELATIVE_PATH + "=?";
+                                      deleted = resolver.delete(uri, sel, new String[] { safeName, relPath }) > 0;
+                                  } else {
+                                      File baseDir = getContext().getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS);
+                                      if (baseDir != null) {
+                                          File f = new File(new File(baseDir, SCRIPTS_SUBDIR), safeName);
+                                          if (f.exists()) deleted = f.delete();
+                                      }
+                                  }
+                                  ret.put("ok", deleted);
+                              } catch (Exception e) {
+                                  ret.put("ok", false);
+                              }
+                              call.resolve(ret);
+                          }
+                      });
+                  }
+
+                  @PluginMethod
+                  public void renameScript(final PluginCall call) {
+                      EXECUTOR.execute(new Runnable() {
+                          @Override
+                          public void run() {
+                              JSObject ret = new JSObject();
+                              try {
+                                  String oldName = sanitizeName(call.getString("oldFilename", ""));
+                                  String newName = sanitizeName(call.getString("newFilename", ""));
+                                  String code = call.getString("code", "");
+                                  if (hasFullStorageAccess()) {
+                                      File dir = new File(Environment.getExternalStorageDirectory(), SCRIPTS_SUBDIR);
+                                      if (!dir.exists()) dir.mkdirs();
+                                      File oldFile = new File(dir, oldName);
+                                      File newFile = new File(dir, newName);
+                                      boolean ok = false;
+                                      if (oldFile.exists()) {
+                                          ok = oldFile.renameTo(newFile);
+                                      }
+                                      if (!ok) {
+                                          try (FileOutputStream fos = new FileOutputStream(newFile, false)) {
+                                              fos.write(code.getBytes(StandardCharsets.UTF_8));
+                                          }
+                                          if (oldFile.exists() && !oldFile.equals(newFile)) oldFile.delete();
+                                          ok = true;
+                                      }
+                                      MediaScannerConnection.scanFile(
+                                          getContext(),
+                                          new String[] { newFile.getAbsolutePath() },
+                                          new String[] { "text/plain" },
+                                          null
+                                      );
+                                      ret.put("ok", ok);
+                                  } else {
+                                      ret.put("ok", false);
+                                  }
+                              } catch (Exception e) {
+                                  ret.put("ok", false);
+                              }
+                              call.resolve(ret);
+                          }
+                      });
+                  }
+
+                  @PluginMethod
+                  public void copyImageToClipboard(final PluginCall call) {
+                      final JSObject ret = new JSObject();
+                      try {
+                          String base64 = call.getString("base64", "");
+                          if (base64 == null || base64.isEmpty()) {
+                              ret.put("ok", false);
+                              ret.put("error", "Empty image data");
+                              call.resolve(ret);
+                              return;
+                          }
+                          byte[] data = Base64.decode(base64, Base64.DEFAULT);
+                          final File outFile = new File(getContext().getCacheDir(), "clipboard_output.png");
+                          try (FileOutputStream fos = new FileOutputStream(outFile, false)) {
+                              fos.write(data);
+                          }
+                          final Uri uri = FileProvider.getUriForFile(
+                              getContext(),
+                              getContext().getPackageName() + ".fileprovider",
+                              outFile
+                          );
+                          final Activity activity = getActivity();
+                          if (activity == null) {
+                              ret.put("ok", false);
+                              ret.put("error", "Unavailable activity");
+                              call.resolve(ret);
+                              return;
+                          }
+                          activity.runOnUiThread(new Runnable() {
+                              @Override
+                              public void run() {
+                                  try {
+                                      ClipboardManager cm = (ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
+                                      if (cm == null) {
+                                          ret.put("ok", false);
+                                          ret.put("error", "Clipboard unavailable");
+                                          call.resolve(ret);
+                                          return;
+                                      }
+                                      ClipData clip = ClipData.newUri(getContext().getContentResolver(), "Kturtle Output Image", uri);
+                                      cm.setPrimaryClip(clip);
+                                      ret.put("ok", true);
+                                  } catch (Exception e) {
+                                      ret.put("ok", false);
+                                      ret.put("error", "Could not copy image to clipboard");
+                                  }
+                                  call.resolve(ret);
+                              }
+                          });
+                      } catch (Exception e) {
+                          ret.put("ok", false);
+                          ret.put("error", "Could not copy image to clipboard");
+                          call.resolve(ret);
+                      }
                   }
               }
               ''').lstrip("\n").replace("__PACKAGE_LINE__", pkg_line)

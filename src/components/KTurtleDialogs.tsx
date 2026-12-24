@@ -45,6 +45,7 @@ interface ProjectsDialogProps {
   onOpen: (proj: SavedProject) => void;
   onDelete: (id: string) => void;
   onRename: (id: string, name: string) => void;
+  onRefreshScripts?: () => void;
   onClose: () => void;
   darkMode?: boolean;
 }
@@ -68,6 +69,7 @@ export const SavedProjectsDialog: React.FC<ProjectsDialogProps> = ({
   onOpen,
   onDelete,
   onRename,
+  onRefreshScripts,
   onClose,
   darkMode = false,
 }) => {
@@ -81,6 +83,7 @@ export const SavedProjectsDialog: React.FC<ProjectsDialogProps> = ({
       void checkNativeStorageAccess().then((val) => {
         if (active) setHasStorageAccess(val);
       });
+      onRefreshScripts?.();
     };
     refresh();
     window.addEventListener('focus', refresh);
@@ -90,11 +93,14 @@ export const SavedProjectsDialog: React.FC<ProjectsDialogProps> = ({
       window.removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, []);
+  }, [onRefreshScripts]);
 
   const handleGrantAccess = async () => {
     const granted = await requestNativeStorageAccess();
-    if (granted) setHasStorageAccess(true);
+    if (granted) {
+      setHasStorageAccess(true);
+      onRefreshScripts?.();
+    }
   };
 
   return (
