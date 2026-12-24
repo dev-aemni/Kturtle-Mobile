@@ -14,12 +14,43 @@ html, body {
 * { box-sizing: border-box; }
 img { max-width: 100% !important; height: auto !important; }
 table { display: block; overflow-x: auto; max-width: 100% !important; }
-pre, code { white-space: pre-wrap !important; word-break: break-word !important; font-size: 12.5px !important; }
+pre, code {
+  white-space: pre-wrap !important;
+  word-break: break-word !important;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace !important;
+  font-size: 0.9em !important;
+  color: #1f2328 !important;
+}
 pre.programlisting, pre.screen {
-  background: #f4f6f8 !important;
-  border: 1px solid #d4d6d8 !important;
+  display: block !important;
+  overflow-x: auto !important;
+  background: #eef2f5 !important;
+  color: #1f2328 !important;
+  border: 1px solid #c8d0d8 !important;
   border-radius: 4px !important;
   padding: 8px 10px !important;
+  line-height: 1.45 !important;
+}
+pre.programlisting *, pre.screen * {
+  background: transparent !important;
+  color: #1f2328 !important;
+  font-family: inherit !important;
+}
+pre.programlisting a, pre.screen a {
+  color: #154c73 !important;
+}
+pre.screen .userinput {
+  color: #166534 !important;
+}
+code {
+  background: #eef2f5 !important;
+  padding: 1px 4px !important;
+  border-radius: 3px !important;
+}
+pre code {
+  background: transparent !important;
+  padding: 0 !important;
+  border-radius: 0 !important;
 }
 .header_top, #header_top, .header_bottom, #header_bottom {
   max-width: 100% !important;
@@ -35,5 +66,9 @@ pre.programlisting, pre.screen {
 }
 .navheader, .navfooter {
   padding: 6px 0 !important;
+}
+#footer {
+  height: auto !important;
+  padding: 4px 0 !important;
 }
 a { color: #154c73; }

@@ -33,6 +33,7 @@ import {
 import { TURTLE_EXAMPLES } from '../kturtle/examples';
 import {
   deleteProject,
+  buildTimestampedImageName,
   downloadAppFile,
   downloadDataUrl,
   exportTurtleFile,
@@ -1040,8 +1041,9 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
     const canvas = canvasRef.current;
     if (!canvas) return;
     const url = canvas.toDataURL('image/png');
+    const imageName = buildTimestampedImageName(filename || 'untitled');
     setOpenMenu(null);
-    void downloadDataUrl(filename || 'kturtle', '.png', url, 'image/png').then(
+    void downloadDataUrl(imageName, '.png', url, 'image/png').then(
       (res) => {
         flashNotice(
           res.ok
@@ -1061,9 +1063,10 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
       canvasSizeRef.current.height,
       canvasBgRef.current
     );
+    const imageName = buildTimestampedImageName(filename || 'untitled');
     setOpenMenu(null);
     void downloadAppFile(
-      filename || 'kturtle',
+      imageName,
       '.svg',
       svg,
       'image/svg+xml;charset=utf-8'

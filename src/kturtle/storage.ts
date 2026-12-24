@@ -177,6 +177,18 @@ export function sanitizeExportFilename(raw: string, ext: string): string {
     : `${cleaned}${normalizedExt}`;
 }
 
+export function buildTimestampedImageName(projectName: string, now = new Date()): string {
+  const base = projectName
+    .replace(/\.(turtle|png|svg|jpe?g|webp|txt)$/i, '')
+    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_')
+    .trim() || 'untitled';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const stamp =
+    `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_` +
+    `${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+  return `${base}_${stamp}`;
+}
+
 function blobToBase64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
