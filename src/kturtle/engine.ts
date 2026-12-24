@@ -1047,12 +1047,164 @@ export function parseTurtleScript(code: string): { ast: AstNode | null; error: s
   }
 }
 
+function evalSafeMathExpression(raw: string): number | null {
+  const normalized = raw.replace(/\*\*/g, '^');
+  if (!/^[+\-*/^%().\s\d]+$/.test(normalized)) return null;
+  if (!/\d/.test(normalized) || !/[+\-*/^%]/.test(normalized)) return null;
+  // Leave ISO-style dates (e.g. 2026-12-23) untouched as plain strings
+  if (/^\d{4}-\d{2}-\d{2}$/.test(normalized.trim())) return null;
+
+  let pos = 0;
+  const skipWs = () => {
+    while (pos < normalized.length && /\s/.test(normalized[pos])) pos++;
+  };
+
+  const parsePrimary = (): number | null => {
+    skipWs();
+    if (pos >= normalized.length) return null;
+    if (normalized[pos] === '(') {
+      pos++;
+      const inner = parseExpr();
+      skipWs();
+      if (inner === null || normalized[pos] !== ')') return null;
+      pos++;
+      return inner;
+    }
+    const rest = normalized.slice(pos);
+    const numMatch = rest.match(/^(?:\d+\.?\d*|\.\d+)/);
+    if (!numMatch) return null;
+    pos += numMatch[0].length;
+    const val = Number(numMatch[0]);
+    return Number.isFinite(val) ? val : null;
+  };
+
+  const parseUnary = (): number | null => {
+    skipWs();
+    if (normalized[pos] === '+') {
+      pos++;
+      return parseUnary();
+    }
+    if (normalized[pos] === '-') {
+      pos++;
+      const v = parseUnary();
+      return v === null ? null : -v;
+    }
+    return parsePrimary();
+  };
+
+  const parsePower = (): number | null => {
+    const base = parseUnary();
+    if (base === null) return null;
+    skipWs();
+    if (normalized[pos] === '^') {
+      pos++;
+      const exp = parsePower();
+      if (exp === null) return null;
+      const res = Math.pow(base, exp);
+      return Number.isFinite(res) ? res : null;
+    }
+    return base;
+  };
+
+  const parseTerm = (): number | null => {
+    let left = parsePower();
+    if (left === null) return null;
+    while (true) {
+      skipWs();
+      const ch = normalized[pos];
+      if (ch !== '*' && ch !== '/' && ch !== '%') break;
+      pos++;
+      const right = parsePower();
+      if (right === null) return null;
+      if (ch === '*') left = left * right;
+      else if (ch === '/') {
+        if (right === 0) return null;
+        left = left / right;
+      } else {
+        if (right === 0) return null;
+        left = left % right;
+      }
+      if (!Number.isFinite(left)) return null;
+    }
+    return left;
+  };
+
+  const parseExpr = (): number | null => {
+    let left = parseTerm();
+    if (left === null) return null;
+    while (true) {
+      skipWs();
+      const ch = normalized[pos];
+      if (ch !== '+' && ch !== '-') break;
+      pos++;
+      const right = parseTerm();
+      if (right === null) return null;
+      left = ch === '+' ? left + right : left - right;
+      if (!Number.isFinite(left)) return null;
+    }
+    return left;
+  };
+
+  const result = parseExpr();
+  skipWs();
+  if (result === null || pos !== normalized.length || !Number.isFinite(result)) {
+    return null;
+  }
+  return result;
+}
+
+function parseAskInput(raw: string): TurtleValue {
+  if (raw === null || raw === undefined) return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+
+  // Plain numeric literal (integer, decimal, or scientific notation)
+  if (/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(trimmed)) {
+    const n = Number(trimmed);
+    if (Number.isFinite(n)) return n;
+  }
+
+  // Safe pure math expression (e.g. 150*150, (10+5)*2, 2^8)
+  const evaluated = evalSafeMathExpression(trimmed);
+  if (evaluated !== null) return evaluated;
+
+  return raw;
+}
+
+function parseStrictNumericString(s: string): number | null {
+  const trimmed = s.trim();
+  if (!trimmed) return 0;
+  if (/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(trimmed)) {
+    const n = Number(trimmed);
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+}
+
 function toNum(v: TurtleValue): number {
   if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
   if (typeof v === 'boolean') return v ? 1 : 0;
   if (typeof v === 'string') {
-    const n = parseFloat(v);
-    return Number.isFinite(n) ? n : 0;
+    const n = parseStrictNumericString(v);
+    return n !== null ? n : 0;
+  }
+  return 0;
+}
+
+function toNumStrict(v: TurtleValue, line: number): number {
+  if (typeof v === 'number') {
+    if (!Number.isFinite(v)) {
+      throw new Error(`Invalid number at line ${line}`);
+    }
+    return v;
+  }
+  if (typeof v === 'boolean') return v ? 1 : 0;
+  if (typeof v === 'string') {
+    const n = parseStrictNumericString(v);
+    if (n === null) {
+      throw new Error(`Cannot use "${v}" as a number at line ${line}`);
+    }
+    return n;
   }
   return 0;
 }
@@ -1335,8 +1487,8 @@ export class TurtleInterpreter {
 
       case 'Unary': {
         const val = await this.execNode(node.operand as AstNode);
-        if (node.op === '-') return -toNum(val);
-        if (node.op === '+') return toNum(val);
+        if (node.op === '-') return -toNumStrict(val, node.line);
+        if (node.op === '+') return toNumStrict(val, node.line);
         if (node.op === 'not') return !toBool(val);
         return val;
       }
@@ -1347,15 +1499,15 @@ export class TurtleInterpreter {
         const r = await this.execNode(node.right as AstNode);
         if (op === '+') {
           if (typeof l === 'string' || typeof r === 'string') return toStr(l) + toStr(r);
-          return toNum(l) + toNum(r);
+          return toNumStrict(l, node.line) + toNumStrict(r, node.line);
         }
-        if (op === '-') return toNum(l) - toNum(r);
-        if (op === '*') return toNum(l) * toNum(r);
+        if (op === '-') return toNumStrict(l, node.line) - toNumStrict(r, node.line);
+        if (op === '*') return toNumStrict(l, node.line) * toNumStrict(r, node.line);
         if (op === '/') {
-          const d = toNum(r);
-          return d === 0 ? 0 : toNum(l) / d;
+          const d = toNumStrict(r, node.line);
+          return d === 0 ? 0 : toNumStrict(l, node.line) / d;
         }
-        if (op === '^') return Math.pow(toNum(l), toNum(r));
+        if (op === '^') return Math.pow(toNumStrict(l, node.line), toNumStrict(r, node.line));
         if (op === '==') return l === r || (typeof l !== 'string' && typeof r !== 'string' && toNum(l) === toNum(r));
         if (op === '!=') return !(l === r || (typeof l !== 'string' && typeof r !== 'string' && toNum(l) === toNum(r)));
         if (op === '<') return toNum(l) < toNum(r);
@@ -1554,7 +1706,7 @@ export class TurtleInterpreter {
         await this.hooks.onMessage(toStr(args[0]));
         return null;
       case 'ask':
-        return await this.hooks.onAsk(toStr(args[0]));
+        return parseAskInput(await this.hooks.onAsk(toStr(args[0])));
       case 'assert':
         if (!toBool(args[0])) {
           throw new Error(`Assertion failed at line ${node.line}`);
