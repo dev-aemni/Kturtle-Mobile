@@ -5,6 +5,8 @@ export interface SavedProject {
   name: string;
   code: string;
   updatedAt: number;
+  /** Folder path relative to Scripts/, e.g. "" for root or "math/helpers". */
+  folder?: string;
 }
 
 export interface RecentItem {
@@ -15,6 +17,7 @@ export interface RecentItem {
 
 export interface WorkspaceSnapshot {
   filename: string;
+  activeFolder?: string;
   activeProjectId: string | null;
   code: string;
   dirty: boolean;
@@ -41,7 +44,208 @@ export interface WorkspaceSnapshot {
 }
 
 const STORAGE_KEY = 'kturtle_saved_projects_v1';
+const FOLDERS_KEY = 'kturtle_script_folders_v1';
 const WORKSPACE_KEY = 'kturtle_workspace_state_v1';
+
+export type SaveFolderKind = 'images' | 'scripts';
+
+export const STORAGE_IMAGES_DIR = '/sdcard/Kturtle/Kturtle';
+export const STORAGE_SCRIPTS_DIR = '/sdcard/Kturtle/Scripts';
+
+export function sanitizeSegment(raw: string): string {
+  return raw.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').trim();
+}
+
+export function normalizeRelFolder(raw?: string | null): string {
+  if (!raw) return '';
+  const parts = raw
+    .replace(/\\/g, '/')
+    .split('/')
+    .map((p) => p.trim())
+    .filter((p) => p.length > 0 && p !== '.');
+  const out: string[] = [];
+  for (const part of parts) {
+    if (part === '..') {
+      out.pop();
+    } else {
+      const clean = sanitizeSegment(part);
+      if (clean) out.push(clean);
+    }
+  }
+  return out.join('/');
+}
+
+export function stripTurtleExtension(name: string): string {
+  return name.replace(/\.turtle$/i, '').trim() || 'untitled';
+}
+
+export function ensureTurtleFilename(raw: string): string {
+  const cleaned = sanitizeSegment(raw) || 'untitled';
+  return cleaned.toLowerCase().endsWith('.turtle') ? cleaned : `${cleaned}.turtle`;
+}
+
+export function joinRelPath(folder: string | undefined, filename: string): string {
+  const f = normalizeRelFolder(folder);
+  const name = sanitizeSegment(filename) || 'untitled.turtle';
+  return f ? `${f}/${name}` : name;
+}
+
+export function getProjectRelPath(proj: { name: string; folder?: string }): string {
+  return joinRelPath(proj.folder, ensureTurtleFilename(proj.name));
+}
+
+export function getFolderDisplayPath(relFolder?: string): string {
+  const norm = normalizeRelFolder(relFolder);
+  return norm ? `${STORAGE_SCRIPTS_DIR}/${norm}` : STORAGE_SCRIPTS_DIR;
+}
+
+export function getParentRelFolder(relFolder: string): string {
+  const norm = normalizeRelFolder(relFolder);
+  if (!norm) return '';
+  const idx = norm.lastIndexOf('/');
+  return idx === -1 ? '' : norm.slice(0, idx);
+}
+
+/**
+ * Resolves an `import "..."` target relative to the currently running script's folder
+ * inside Scripts/. Automatically appends `.turtle` when omitted and blocks escaping Scripts/.
+ */
+export function resolveImportRelPath(
+  currentRelFile: string | null | undefined,
+  rawTarget: string
+): string | null {
+  const trimmed = rawTarget.replace(/\\/g, '/').trim();
+  if (!trimmed) return null;
+
+  let baseParts: string[] = [];
+  if (currentRelFile) {
+    const cleanCur = currentRelFile.replace(/\\/g, '/').replace(/^\/+/, '');
+    const curParts = cleanCur.split('/').filter(Boolean);
+    curParts.pop(); // drop current filename -> folder segments
+    baseParts = curParts;
+  }
+
+  const rawParts = trimmed.split('/');
+  const combined = trimmed.startsWith('/') ? [] : [...baseParts];
+  for (const part of rawParts) {
+    const p = part.trim();
+    if (!p || p === '.') continue;
+    if (p === '..') {
+      if (combined.length === 0) return null; // would escape Scripts/
+      combined.pop();
+    } else {
+      const safe = sanitizeSegment(p);
+      if (!safe) return null;
+      combined.push(safe);
+    }
+  }
+
+  if (combined.length === 0) return null;
+  const last = combined[combined.length - 1];
+  combined[combined.length - 1] = last.toLowerCase().endsWith('.turtle') ? last : `${last}.turtle`;
+  return combined.join('/');
+}
+
+export function loadSavedFolders(): string[] {
+  try {
+    const raw = localStorage.getItem(FOLDERS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const set = new Set<string>();
+    for (const item of parsed) {
+      if (typeof item === 'string') {
+        const norm = normalizeRelFolder(item);
+        if (norm) set.add(norm);
+      }
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  } catch {
+    return [];
+  }
+}
+
+export function persistFolders(folders: string[]): void {
+  try {
+    const unique = Array.from(
+      new Set(folders.map((f) => normalizeRelFolder(f)).filter(Boolean))
+    ).sort((a, b) => a.localeCompare(b));
+    localStorage.setItem(FOLDERS_KEY, JSON.stringify(unique));
+  } catch {
+    // Storage quota full or unavailable
+  }
+}
+
+export function addFolderToList(folders: string[], relFolder: string): string[] {
+  const norm = normalizeRelFolder(relFolder);
+  if (!norm) return folders;
+  const set = new Set(folders.map((f) => normalizeRelFolder(f)).filter(Boolean));
+  // Ensure parent folders also exist in the list
+  const parts = norm.split('/');
+  let acc = '';
+  for (const part of parts) {
+    acc = acc ? `${acc}/${part}` : part;
+    set.add(acc);
+  }
+  const next = Array.from(set).sort((a, b) => a.localeCompare(b));
+  persistFolders(next);
+  return next;
+}
+
+export function renameFolderInWorkspace(
+  projects: SavedProject[],
+  folders: string[],
+  oldFolder: string,
+  newFolder: string
+): { projects: SavedProject[]; folders: string[] } {
+  const oldNorm = normalizeRelFolder(oldFolder);
+  const newNorm = normalizeRelFolder(newFolder);
+  if (!oldNorm || !newNorm || oldNorm === newNorm) return { projects, folders };
+  // Prevent moving a folder into its own descendant
+  if (newNorm.toLowerCase().startsWith(`${oldNorm.toLowerCase()}/`)) {
+    return { projects, folders };
+  }
+
+  const rewrite = (f: string): string => {
+    const n = normalizeRelFolder(f);
+    if (n.toLowerCase() === oldNorm.toLowerCase()) return newNorm;
+    if (n.toLowerCase().startsWith(`${oldNorm.toLowerCase()}/`)) {
+      return `${newNorm}${n.slice(oldNorm.length)}`;
+    }
+    return n;
+  };
+
+  const nextFolders = Array.from(
+    new Set([...folders.map(rewrite), newNorm].filter(Boolean))
+  ).sort((a, b) => a.localeCompare(b));
+  const nextProjects = projects.map((p) => ({
+    ...p,
+    folder: rewrite(p.folder || ''),
+  }));
+  persistFolders(nextFolders);
+  persistProjects(nextProjects);
+  return { projects: nextProjects, folders: nextFolders };
+}
+
+export function deleteFolderInWorkspace(
+  projects: SavedProject[],
+  folders: string[],
+  targetFolder: string
+): { projects: SavedProject[]; folders: string[]; deletedProjects: SavedProject[] } {
+  const targetNorm = normalizeRelFolder(targetFolder);
+  if (!targetNorm) return { projects, folders, deletedProjects: [] };
+  const targetLower = targetNorm.toLowerCase();
+  const isInside = (f: string) => {
+    const n = normalizeRelFolder(f).toLowerCase();
+    return n === targetLower || n.startsWith(`${targetLower}/`);
+  };
+  const nextFolders = folders.filter((f) => !isInside(f));
+  const deletedProjects = projects.filter((p) => isInside(p.folder || ''));
+  const nextProjects = projects.filter((p) => !isInside(p.folder || ''));
+  persistFolders(nextFolders);
+  persistProjects(nextProjects);
+  return { projects: nextProjects, folders: nextFolders, deletedProjects };
+}
 
 export function loadSavedProjects(): SavedProject[] {
   try {
@@ -58,6 +262,10 @@ export function loadSavedProjects(): SavedProject[] {
           typeof item.code === 'string' &&
           typeof item.updatedAt === 'number'
       )
+      .map((item) => ({
+        ...item,
+        folder: normalizeRelFolder(item.folder),
+      }))
       .sort((a, b) => b.updatedAt - a.updatedAt);
   } catch {
     return [];
@@ -96,16 +304,29 @@ export function upsertProject(
   projects: SavedProject[],
   name: string,
   code: string,
-  existingId?: string | null
+  existingId?: string | null,
+  folder?: string
 ): { projects: SavedProject[]; saved: SavedProject } {
-  const cleanName = name.trim() || 'untitled';
+  const cleanName = stripTurtleExtension(name.trim() || 'untitled');
+  const normFolder = normalizeRelFolder(folder);
   const now = Date.now();
   const target = existingId
     ? projects.find((p) => p.id === existingId)
-    : projects.find((p) => p.name.toLowerCase() === cleanName.toLowerCase());
+    : projects.find(
+        (p) =>
+          p.name.toLowerCase() === cleanName.toLowerCase() &&
+          normalizeRelFolder(p.folder) === normFolder
+      );
 
   if (target) {
-    const updated: SavedProject = { ...target, name: cleanName, code, updatedAt: now };
+    const finalFolder = folder !== undefined ? normFolder : normalizeRelFolder(target.folder);
+    const updated: SavedProject = {
+      ...target,
+      name: cleanName,
+      code,
+      folder: finalFolder,
+      updatedAt: now,
+    };
     const next = [updated, ...projects.filter((p) => p.id !== target.id)];
     persistProjects(next);
     return { projects: next, saved: updated };
@@ -115,6 +336,7 @@ export function upsertProject(
     id: `proj_${now}_${Math.random().toString(36).slice(2, 7)}`,
     name: cleanName,
     code,
+    folder: normFolder,
     updatedAt: now,
   };
   const next = [created, ...projects];
@@ -133,7 +355,7 @@ export function renameProject(
   id: string,
   newName: string
 ): SavedProject[] {
-  const clean = newName.trim();
+  const clean = stripTurtleExtension(newName.trim());
   if (!clean) return projects;
   const next = projects.map((p) =>
     p.id === id ? { ...p, name: clean, updatedAt: Date.now() } : p
@@ -142,14 +364,26 @@ export function renameProject(
   return next;
 }
 
-export type SaveFolderKind = 'images' | 'scripts';
-
-export const STORAGE_IMAGES_DIR = '/sdcard/Kturtle/Kturtle';
-export const STORAGE_SCRIPTS_DIR = '/sdcard/Kturtle/Scripts';
+export function moveProjectToFolder(
+  projects: SavedProject[],
+  id: string,
+  targetFolder: string
+): { projects: SavedProject[]; moved: SavedProject | null; oldFolder: string } {
+  const normTarget = normalizeRelFolder(targetFolder);
+  const existing = projects.find((p) => p.id === id);
+  if (!existing) return { projects, moved: null, oldFolder: '' };
+  const oldFolder = normalizeRelFolder(existing.folder);
+  const moved: SavedProject = { ...existing, folder: normTarget, updatedAt: Date.now() };
+  const next = projects.map((p) => (p.id === id ? moved : p));
+  persistProjects(next);
+  return { projects: next, moved, oldFolder };
+}
 
 export interface DiskScriptEntry {
   name: string;
   filename: string;
+  folder: string;
+  relPath: string;
   code: string;
   updatedAt: number;
   path: string;
@@ -161,15 +395,26 @@ interface NativeFilesBridge {
     mimeType: string;
     base64: string;
     folder?: SaveFolderKind;
+    subFolder?: string;
     overwrite?: boolean;
   }) => Promise<{ ok?: boolean; path?: string; needsPermission?: boolean; error?: string }>;
-  listScripts?: () => Promise<{ ok?: boolean; scripts?: DiskScriptEntry[]; hasAccess?: boolean }>;
-  deleteScript?: (options: { filename: string }) => Promise<{ ok?: boolean }>;
+  listScripts?: () => Promise<{
+    ok?: boolean;
+    scripts?: Array<Partial<DiskScriptEntry>>;
+    folders?: string[];
+    hasAccess?: boolean;
+  }>;
+  deleteScript?: (options: { filename: string; subFolder?: string }) => Promise<{ ok?: boolean }>;
   renameScript?: (options: {
     oldFilename: string;
     newFilename: string;
+    oldSubFolder?: string;
+    newSubFolder?: string;
     code: string;
   }) => Promise<{ ok?: boolean }>;
+  createFolder?: (options: { subFolder: string }) => Promise<{ ok?: boolean }>;
+  renameFolder?: (options: { oldSubFolder: string; newSubFolder: string }) => Promise<{ ok?: boolean }>;
+  deleteFolder?: (options: { subFolder: string }) => Promise<{ ok?: boolean }>;
   copyImageToClipboard?: (options: {
     base64: string;
     mimeType: string;
@@ -223,30 +468,51 @@ export async function requestNativeStorageAccess(): Promise<boolean> {
   }
 }
 
-export async function listNativeScripts(): Promise<DiskScriptEntry[]> {
+export async function listNativeScripts(): Promise<{ scripts: DiskScriptEntry[]; folders: string[] }> {
   const bridge = getNativeFilesBridge();
-  if (!bridge || typeof bridge.listScripts !== 'function') return [];
+  if (!bridge || typeof bridge.listScripts !== 'function') return { scripts: [], folders: [] };
   try {
     const res = await bridge.listScripts();
-    if (!res?.ok || !Array.isArray(res.scripts)) return [];
-    return res.scripts.filter(
-      (s): s is DiskScriptEntry =>
-        Boolean(s) &&
-        typeof s.name === 'string' &&
-        typeof s.code === 'string' &&
-        s.name.trim().length > 0
-    );
+    if (!res?.ok) return { scripts: [], folders: [] };
+    const scripts: DiskScriptEntry[] = Array.isArray(res.scripts)
+      ? res.scripts
+          .filter(
+            (s): s is Partial<DiskScriptEntry> & { name: string; code: string } =>
+              Boolean(s) &&
+              typeof s.name === 'string' &&
+              typeof s.code === 'string' &&
+              s.name.trim().length > 0
+          )
+          .map((s) => {
+            const folder = normalizeRelFolder(s.folder);
+            const filename = ensureTurtleFilename(s.filename || s.name);
+            return {
+              name: stripTurtleExtension(s.name),
+              filename,
+              folder,
+              relPath: joinRelPath(folder, filename),
+              code: s.code,
+              updatedAt: typeof s.updatedAt === 'number' ? s.updatedAt : Date.now(),
+              path: typeof s.path === 'string' ? s.path : `${getFolderDisplayPath(folder)}/${filename}`,
+            };
+          })
+      : [];
+    const folders = Array.isArray(res.folders)
+      ? Array.from(new Set(res.folders.map((f) => normalizeRelFolder(f)).filter(Boolean)))
+      : [];
+    return { scripts, folders };
   } catch {
-    return [];
+    return { scripts: [], folders: [] };
   }
 }
 
-export async function deleteNativeScript(name: string): Promise<boolean> {
+export async function deleteNativeScript(name: string, folder?: string): Promise<boolean> {
   const bridge = getNativeFilesBridge();
   if (!bridge || typeof bridge.deleteScript !== 'function') return false;
   try {
     const res = await bridge.deleteScript({
-      filename: sanitizeExportFilename(name, '.turtle'),
+      filename: ensureTurtleFilename(name),
+      subFolder: normalizeRelFolder(folder),
     });
     return Boolean(res?.ok);
   } catch {
@@ -257,16 +523,56 @@ export async function deleteNativeScript(name: string): Promise<boolean> {
 export async function renameNativeScript(
   oldName: string,
   newName: string,
-  code: string
+  code: string,
+  oldFolder?: string,
+  newFolder?: string
 ): Promise<boolean> {
   const bridge = getNativeFilesBridge();
   if (!bridge || typeof bridge.renameScript !== 'function') return false;
   try {
     const res = await bridge.renameScript({
-      oldFilename: sanitizeExportFilename(oldName, '.turtle'),
-      newFilename: sanitizeExportFilename(newName, '.turtle'),
+      oldFilename: ensureTurtleFilename(oldName),
+      newFilename: ensureTurtleFilename(newName),
+      oldSubFolder: normalizeRelFolder(oldFolder),
+      newSubFolder: normalizeRelFolder(newFolder !== undefined ? newFolder : oldFolder),
       code,
     });
+    return Boolean(res?.ok);
+  } catch {
+    return false;
+  }
+}
+
+export async function createNativeFolder(relFolder: string): Promise<boolean> {
+  const bridge = getNativeFilesBridge();
+  if (!bridge || typeof bridge.createFolder !== 'function') return false;
+  try {
+    const res = await bridge.createFolder({ subFolder: normalizeRelFolder(relFolder) });
+    return Boolean(res?.ok);
+  } catch {
+    return false;
+  }
+}
+
+export async function renameNativeFolder(oldFolder: string, newFolder: string): Promise<boolean> {
+  const bridge = getNativeFilesBridge();
+  if (!bridge || typeof bridge.renameFolder !== 'function') return false;
+  try {
+    const res = await bridge.renameFolder({
+      oldSubFolder: normalizeRelFolder(oldFolder),
+      newSubFolder: normalizeRelFolder(newFolder),
+    });
+    return Boolean(res?.ok);
+  } catch {
+    return false;
+  }
+}
+
+export async function deleteNativeFolder(relFolder: string): Promise<boolean> {
+  const bridge = getNativeFilesBridge();
+  if (!bridge || typeof bridge.deleteFolder !== 'function') return false;
+  try {
+    const res = await bridge.deleteFolder({ subFolder: normalizeRelFolder(relFolder) });
     return Boolean(res?.ok);
   } catch {
     return false;
@@ -278,30 +584,33 @@ export function mergeDiskScriptsIntoProjects(
   diskScripts: DiskScriptEntry[]
 ): { projects: SavedProject[]; changed: boolean } {
   if (diskScripts.length === 0) return { projects, changed: false };
-  const byName = new Map<string, SavedProject>();
+  const byRel = new Map<string, SavedProject>();
   for (const p of projects) {
-    byName.set(p.name.toLowerCase(), p);
+    byRel.set(getProjectRelPath(p).toLowerCase(), p);
   }
 
   let changed = false;
   for (const d of diskScripts) {
-    const cleanName = d.name.trim();
+    const cleanName = stripTurtleExtension(d.name);
     if (!cleanName) continue;
-    const key = cleanName.toLowerCase();
-    const existing = byName.get(key);
+    const normFolder = normalizeRelFolder(d.folder);
+    const key = joinRelPath(normFolder, ensureTurtleFilename(cleanName)).toLowerCase();
+    const existing = byRel.get(key);
     const ts = typeof d.updatedAt === 'number' && Number.isFinite(d.updatedAt) ? d.updatedAt : Date.now();
     if (!existing) {
       const slug = key.replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'script';
-      byName.set(key, {
+      byRel.set(key, {
         id: `disk_${slug}_${Math.abs(ts % 100000)}`,
         name: cleanName,
         code: d.code,
+        folder: normFolder,
         updatedAt: ts,
       });
       changed = true;
     } else if (ts > existing.updatedAt + 1000 && d.code !== existing.code) {
-      byName.set(key, {
+      byRel.set(key, {
         ...existing,
+        folder: normFolder,
         code: d.code,
         updatedAt: ts,
       });
@@ -310,13 +619,13 @@ export function mergeDiskScriptsIntoProjects(
   }
 
   if (!changed) return { projects, changed: false };
-  const merged = Array.from(byName.values()).sort((a, b) => b.updatedAt - a.updatedAt);
+  const merged = Array.from(byRel.values()).sort((a, b) => b.updatedAt - a.updatedAt);
   persistProjects(merged);
   return { projects: merged, changed: true };
 }
 
 export function sanitizeExportFilename(raw: string, ext: string): string {
-  const cleaned = raw.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').trim() || 'untitled';
+  const cleaned = sanitizeSegment(raw) || 'untitled';
   const normalizedExt = ext.startsWith('.') ? ext : `.${ext}`;
   return cleaned.toLowerCase().endsWith(normalizedExt.toLowerCase())
     ? cleaned
@@ -324,10 +633,8 @@ export function sanitizeExportFilename(raw: string, ext: string): string {
 }
 
 export function buildTimestampedImageName(projectName: string, now = new Date()): string {
-  const base = projectName
-    .replace(/\.(turtle|png|svg|jpe?g|webp|txt)$/i, '')
-    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_')
-    .trim() || 'untitled';
+  const base =
+    sanitizeSegment(projectName.replace(/\.(turtle|png|svg|jpe?g|webp|txt)$/i, '')) || 'untitled';
   const pad = (n: number) => String(n).padStart(2, '0');
   const stamp =
     `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_` +
@@ -340,9 +647,10 @@ function resolveFolder(mimeType: string, folder?: SaveFolderKind): SaveFolderKin
   return mimeType.toLowerCase().startsWith('image/') ? 'images' : 'scripts';
 }
 
-function defaultFolderDisplay(folder: SaveFolderKind, safeName: string): string {
-  const dir = folder === 'images' ? STORAGE_IMAGES_DIR : STORAGE_SCRIPTS_DIR;
-  return `${dir}/${safeName}`;
+function defaultFolderDisplay(folder: SaveFolderKind, safeName: string, subFolder?: string): string {
+  const base = folder === 'images' ? STORAGE_IMAGES_DIR : STORAGE_SCRIPTS_DIR;
+  const sub = normalizeRelFolder(subFolder);
+  return sub ? `${base}/${sub}/${safeName}` : `${base}/${safeName}`;
 }
 
 function blobToBase64(blob: Blob): Promise<string> {
@@ -386,12 +694,13 @@ export async function downloadAppFile(
   content: string | Blob,
   mimeType: string,
   folder?: SaveFolderKind,
-  overwrite = false
+  overwrite = false,
+  subFolder?: string
 ): Promise<DownloadResult> {
   const safeName = sanitizeExportFilename(rawFilename, ext);
   const targetFolder = resolveFolder(mimeType, folder);
-  const blob =
-    content instanceof Blob ? content : new Blob([content], { type: mimeType });
+  const normSub = normalizeRelFolder(subFolder);
+  const blob = content instanceof Blob ? content : new Blob([content], { type: mimeType });
 
   const nativeFiles = getNativeFilesBridge();
   if (nativeFiles) {
@@ -402,13 +711,14 @@ export async function downloadAppFile(
         mimeType,
         base64,
         folder: targetFolder,
+        subFolder: normSub,
         overwrite,
       });
       if (res?.ok) {
         return {
           ok: true,
           filename: safeName,
-          location: res.path || defaultFolderDisplay(targetFolder, safeName),
+          location: res.path || defaultFolderDisplay(targetFolder, safeName, normSub),
           needsPermission: Boolean(res.needsPermission),
         };
       }
@@ -479,8 +789,20 @@ export async function downloadDataUrl(
   }
 }
 
-export function exportTurtleFile(name: string, code: string): Promise<DownloadResult> {
-  return downloadAppFile(name, '.turtle', code, 'text/plain;charset=utf-8', 'scripts', true);
+export function exportTurtleFile(
+  name: string,
+  code: string,
+  subFolder?: string
+): Promise<DownloadResult> {
+  return downloadAppFile(
+    name,
+    '.turtle',
+    code,
+    'text/plain;charset=utf-8',
+    'scripts',
+    true,
+    subFolder
+  );
 }
 
 export async function copyCanvasImageToClipboard(

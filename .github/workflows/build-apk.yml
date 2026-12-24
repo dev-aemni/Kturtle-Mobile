@@ -907,6 +907,88 @@ jobs:
                       return name;
                   }
 
+                  private static String sanitizeSubFolder(String raw) {
+                      if (raw == null || raw.trim().isEmpty()) return "";
+                      String[] parts = raw.replace('\\', '/').split("/");
+                      StringBuilder out = new StringBuilder();
+                      for (String p : parts) {
+                          String trimmed = p.trim();
+                          if (trimmed.isEmpty() || ".".equals(trimmed) || "..".equals(trimmed)) continue;
+                          String safe = trimmed.replaceAll("[<>:\"/\\\\|?*\\x00-\\x1f]", "_").trim();
+                          if (safe.isEmpty()) continue;
+                          if (out.length() > 0) out.append('/');
+                          out.append(safe);
+                      }
+                      return out.toString();
+                  }
+
+                  private static String combineSubDir(String baseSubDir, String subFolder) {
+                      String clean = sanitizeSubFolder(subFolder);
+                      return clean.isEmpty() ? baseSubDir : baseSubDir + "/" + clean;
+                  }
+
+                  private static void deleteRecursive(File target) {
+                      if (target == null || !target.exists()) return;
+                      if (target.isDirectory()) {
+                          File[] children = target.listFiles();
+                          if (children != null) {
+                              for (File c : children) {
+                                  deleteRecursive(c);
+                              }
+                          }
+                      }
+                      target.delete();
+                  }
+
+                  private void collectScriptsRecursive(
+                      File dir,
+                      String relFolder,
+                      String displayPrefix,
+                      JSArray list,
+                      JSArray folderList,
+                      Set<String> seenScripts,
+                      Set<String> seenFolders
+                  ) {
+                      if (dir == null || !dir.isDirectory()) return;
+                      File[] files = dir.listFiles();
+                      if (files == null) return;
+                      for (File f : files) {
+                          if (f.isDirectory()) {
+                              String name = f.getName();
+                              String childFolder = relFolder.isEmpty() ? name : relFolder + "/" + name;
+                              String fKey = childFolder.toLowerCase(Locale.ROOT);
+                              if (!seenFolders.contains(fKey)) {
+                                  seenFolders.add(fKey);
+                                  folderList.put(childFolder);
+                              }
+                              collectScriptsRecursive(f, childFolder, displayPrefix, list, folderList, seenScripts, seenFolders);
+                          } else if (f.isFile()) {
+                              String fn = f.getName();
+                              if (!fn.toLowerCase(Locale.ROOT).endsWith(".turtle")) continue;
+                              String baseName = stripTurtleExt(fn).trim();
+                              if (baseName.isEmpty()) continue;
+                              String relPath = relFolder.isEmpty() ? fn : relFolder + "/" + fn;
+                              String key = relPath.toLowerCase(Locale.ROOT);
+                              if (seenScripts.contains(key)) continue;
+                              try (FileInputStream fis = new FileInputStream(f)) {
+                                  String code = readUtf8Capped(fis);
+                                  JSObject item = new JSObject();
+                                  item.put("name", baseName);
+                                  item.put("filename", fn);
+                                  item.put("folder", relFolder);
+                                  item.put("relPath", relPath);
+                                  item.put("code", code);
+                                  item.put("updatedAt", f.lastModified());
+                                  item.put("path", displayPrefix + "/" + relPath);
+                                  list.put(item);
+                                  seenScripts.add(key);
+                              } catch (Exception ignored) {
+                                  // Skip unreadable file
+                              }
+                          }
+                      }
+                  }
+
                   private boolean hasFullStorageAccess() {
                       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                           return Environment.isExternalStorageManager();
@@ -996,7 +1078,9 @@ jobs:
 
                                   boolean isImages = "images".equals(folder)
                                       || (folder != null && folder.isEmpty() && mimeType.toLowerCase().startsWith("image/"));
-                                  String subDir = isImages ? IMAGES_SUBDIR : SCRIPTS_SUBDIR;
+                                  String rawSubFolder = call.getString("subFolder", "");
+                                  String baseDirName = isImages ? IMAGES_SUBDIR : SCRIPTS_SUBDIR;
+                                  String subDir = isImages ? baseDirName : combineSubDir(baseDirName, rawSubFolder);
                                   String safeName = sanitizeName(rawName);
                                   byte[] data = Base64.decode(base64, Base64.DEFAULT);
 
@@ -1124,57 +1208,50 @@ jobs:
                           public void run() {
                               JSObject ret = new JSObject();
                               JSArray list = new JSArray();
+                              JSArray folderList = new JSArray();
                               Set<String> seen = new HashSet<>();
+                              Set<String> seenFolders = new HashSet<>();
                               boolean hasAccess = hasFullStorageAccess();
                               try {
                                   if (hasAccess) {
                                       File dir = new File(Environment.getExternalStorageDirectory(), SCRIPTS_SUBDIR);
-                                      File[] files = dir.isDirectory() ? dir.listFiles() : null;
-                                      if (files != null) {
-                                          for (File f : files) {
-                                              if (!f.isFile()) continue;
-                                              String fn = f.getName();
-                                              if (!fn.toLowerCase(Locale.ROOT).endsWith(".turtle")) continue;
-                                              String baseName = stripTurtleExt(fn).trim();
-                                              if (baseName.isEmpty()) continue;
-                                              String key = baseName.toLowerCase(Locale.ROOT);
-                                              if (seen.contains(key)) continue;
-                                              try (FileInputStream fis = new FileInputStream(f)) {
-                                                  String code = readUtf8Capped(fis);
-                                                  JSObject item = new JSObject();
-                                                  item.put("name", baseName);
-                                                  item.put("filename", fn);
-                                                  item.put("code", code);
-                                                  item.put("updatedAt", f.lastModified());
-                                                  item.put("path", "/sdcard/" + SCRIPTS_SUBDIR + "/" + fn);
-                                                  list.put(item);
-                                                  seen.add(key);
-                                              } catch (Exception ignored) {
-                                                  // Skip unreadable file
-                                              }
-                                          }
-                                      }
+                                      collectScriptsRecursive(dir, "", "/sdcard/" + SCRIPTS_SUBDIR, list, folderList, seen, seenFolders);
                                   } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                                       ContentResolver resolver = getContext().getContentResolver();
-                                      String relPath = Environment.DIRECTORY_DOCUMENTS + "/" + SCRIPTS_SUBDIR + "/";
+                                      String rootRelPath = Environment.DIRECTORY_DOCUMENTS + "/" + SCRIPTS_SUBDIR + "/";
                                       Uri uri = MediaStore.Files.getContentUri("external");
                                       String[] projection = new String[] {
                                           MediaStore.MediaColumns._ID,
                                           MediaStore.MediaColumns.DISPLAY_NAME,
+                                          MediaStore.MediaColumns.RELATIVE_PATH,
                                           MediaStore.MediaColumns.DATE_MODIFIED
                                       };
-                                      String sel = MediaStore.MediaColumns.RELATIVE_PATH + "=?";
-                                      try (Cursor cursor = resolver.query(uri, projection, sel, new String[] { relPath }, null)) {
+                                      String sel = MediaStore.MediaColumns.RELATIVE_PATH + " LIKE ?";
+                                      try (Cursor cursor = resolver.query(uri, projection, sel, new String[] { rootRelPath + "%" }, null)) {
                                           if (cursor != null) {
                                               int idCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID);
                                               int nameCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME);
+                                              int relCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.RELATIVE_PATH);
                                               int modCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED);
                                               while (cursor.moveToNext()) {
                                                   String fn = cursor.getString(nameCol);
                                                   if (fn == null || !fn.toLowerCase(Locale.ROOT).endsWith(".turtle")) continue;
                                                   String baseName = stripTurtleExt(fn).trim();
                                                   if (baseName.isEmpty()) continue;
-                                                  String key = baseName.toLowerCase(Locale.ROOT);
+                                                  String itemRelDir = cursor.getString(relCol);
+                                                  String subFolder = "";
+                                                  if (itemRelDir != null && itemRelDir.startsWith(rootRelPath)) {
+                                                      subFolder = sanitizeSubFolder(itemRelDir.substring(rootRelPath.length()));
+                                                  }
+                                                  if (!subFolder.isEmpty()) {
+                                                      String fKey = subFolder.toLowerCase(Locale.ROOT);
+                                                      if (!seenFolders.contains(fKey)) {
+                                                          seenFolders.add(fKey);
+                                                          folderList.put(subFolder);
+                                                      }
+                                                  }
+                                                  String relPath = subFolder.isEmpty() ? fn : subFolder + "/" + fn;
+                                                  String key = relPath.toLowerCase(Locale.ROOT);
                                                   if (seen.contains(key)) continue;
                                                   long id = cursor.getLong(idCol);
                                                   long modMs = cursor.getLong(modCol) * 1000L;
@@ -1185,9 +1262,11 @@ jobs:
                                                       JSObject item = new JSObject();
                                                       item.put("name", baseName);
                                                       item.put("filename", fn);
+                                                      item.put("folder", subFolder);
+                                                      item.put("relPath", relPath);
                                                       item.put("code", code);
                                                       item.put("updatedAt", modMs > 0 ? modMs : System.currentTimeMillis());
-                                                      item.put("path", relPath + fn);
+                                                      item.put("path", rootRelPath + relPath);
                                                       list.put(item);
                                                       seen.add(key);
                                                   } catch (Exception ignored) {
@@ -1199,39 +1278,19 @@ jobs:
                                   } else {
                                       File baseDir = getContext().getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS);
                                       File dir = baseDir != null ? new File(baseDir, SCRIPTS_SUBDIR) : null;
-                                      File[] files = (dir != null && dir.isDirectory()) ? dir.listFiles() : null;
-                                      if (files != null) {
-                                          for (File f : files) {
-                                              if (!f.isFile()) continue;
-                                              String fn = f.getName();
-                                              if (!fn.toLowerCase(Locale.ROOT).endsWith(".turtle")) continue;
-                                              String baseName = stripTurtleExt(fn).trim();
-                                              if (baseName.isEmpty()) continue;
-                                              String key = baseName.toLowerCase(Locale.ROOT);
-                                              if (seen.contains(key)) continue;
-                                              try (FileInputStream fis = new FileInputStream(f)) {
-                                                  String code = readUtf8Capped(fis);
-                                                  JSObject item = new JSObject();
-                                                  item.put("name", baseName);
-                                                  item.put("filename", fn);
-                                                  item.put("code", code);
-                                                  item.put("updatedAt", f.lastModified());
-                                                  item.put("path", f.getAbsolutePath());
-                                                  list.put(item);
-                                                  seen.add(key);
-                                              } catch (Exception ignored) {
-                                                  // Skip unreadable file
-                                              }
-                                          }
+                                      if (dir != null) {
+                                          collectScriptsRecursive(dir, "", dir.getAbsolutePath(), list, folderList, seen, seenFolders);
                                       }
                                   }
                                   ret.put("ok", true);
                                   ret.put("hasAccess", hasAccess);
                                   ret.put("scripts", list);
+                                  ret.put("folders", folderList);
                               } catch (Exception e) {
                                   ret.put("ok", false);
                                   ret.put("hasAccess", hasAccess);
                                   ret.put("scripts", list);
+                                  ret.put("folders", folderList);
                               }
                               call.resolve(ret);
                           }
@@ -1246,20 +1305,21 @@ jobs:
                               JSObject ret = new JSObject();
                               try {
                                   String safeName = sanitizeName(call.getString("filename", ""));
+                                  String subDir = combineSubDir(SCRIPTS_SUBDIR, call.getString("subFolder", ""));
                                   boolean deleted = false;
                                   if (hasFullStorageAccess()) {
-                                      File f = new File(new File(Environment.getExternalStorageDirectory(), SCRIPTS_SUBDIR), safeName);
+                                      File f = new File(new File(Environment.getExternalStorageDirectory(), subDir), safeName);
                                       if (f.exists()) deleted = f.delete();
                                   } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                                       ContentResolver resolver = getContext().getContentResolver();
-                                      String relPath = Environment.DIRECTORY_DOCUMENTS + "/" + SCRIPTS_SUBDIR + "/";
+                                      String relPath = Environment.DIRECTORY_DOCUMENTS + "/" + subDir + "/";
                                       Uri uri = MediaStore.Files.getContentUri("external");
                                       String sel = MediaStore.MediaColumns.DISPLAY_NAME + "=? AND " + MediaStore.MediaColumns.RELATIVE_PATH + "=?";
                                       deleted = resolver.delete(uri, sel, new String[] { safeName, relPath }) > 0;
                                   } else {
                                       File baseDir = getContext().getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS);
                                       if (baseDir != null) {
-                                          File f = new File(new File(baseDir, SCRIPTS_SUBDIR), safeName);
+                                          File f = new File(new File(baseDir, subDir), safeName);
                                           if (f.exists()) deleted = f.delete();
                                       }
                                   }
@@ -1281,12 +1341,15 @@ jobs:
                               try {
                                   String oldName = sanitizeName(call.getString("oldFilename", ""));
                                   String newName = sanitizeName(call.getString("newFilename", ""));
+                                  String oldSubDir = combineSubDir(SCRIPTS_SUBDIR, call.getString("oldSubFolder", ""));
+                                  String newSubDir = combineSubDir(SCRIPTS_SUBDIR, call.getString("newSubFolder", call.getString("oldSubFolder", "")));
                                   String code = call.getString("code", "");
                                   if (hasFullStorageAccess()) {
-                                      File dir = new File(Environment.getExternalStorageDirectory(), SCRIPTS_SUBDIR);
-                                      if (!dir.exists()) dir.mkdirs();
-                                      File oldFile = new File(dir, oldName);
-                                      File newFile = new File(dir, newName);
+                                      File oldDir = new File(Environment.getExternalStorageDirectory(), oldSubDir);
+                                      File newDir = new File(Environment.getExternalStorageDirectory(), newSubDir);
+                                      if (!newDir.exists()) newDir.mkdirs();
+                                      File oldFile = new File(oldDir, oldName);
+                                      File newFile = new File(newDir, newName);
                                       boolean ok = false;
                                       if (oldFile.exists()) {
                                           ok = oldFile.renameTo(newFile);
@@ -1305,6 +1368,102 @@ jobs:
                                           null
                                       );
                                       ret.put("ok", ok);
+                                  } else {
+                                      ret.put("ok", false);
+                                  }
+                              } catch (Exception e) {
+                                  ret.put("ok", false);
+                              }
+                              call.resolve(ret);
+                          }
+                      });
+                  }
+
+                  @PluginMethod
+                  public void createFolder(final PluginCall call) {
+                      EXECUTOR.execute(new Runnable() {
+                          @Override
+                          public void run() {
+                              JSObject ret = new JSObject();
+                              try {
+                                  String sub = sanitizeSubFolder(call.getString("subFolder", ""));
+                                  if (sub.isEmpty()) {
+                                      ret.put("ok", false);
+                                      call.resolve(ret);
+                                      return;
+                                  }
+                                  String fullSub = SCRIPTS_SUBDIR + "/" + sub;
+                                  if (hasFullStorageAccess()) {
+                                      File dir = new File(Environment.getExternalStorageDirectory(), fullSub);
+                                      boolean ok = dir.exists() || dir.mkdirs();
+                                      ret.put("ok", ok);
+                                  } else {
+                                      File baseDir = getContext().getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS);
+                                      if (baseDir != null) {
+                                          File dir = new File(baseDir, fullSub);
+                                          ret.put("ok", dir.exists() || dir.mkdirs());
+                                      } else {
+                                          ret.put("ok", false);
+                                      }
+                                  }
+                              } catch (Exception e) {
+                                  ret.put("ok", false);
+                              }
+                              call.resolve(ret);
+                          }
+                      });
+                  }
+
+                  @PluginMethod
+                  public void renameFolder(final PluginCall call) {
+                      EXECUTOR.execute(new Runnable() {
+                          @Override
+                          public void run() {
+                              JSObject ret = new JSObject();
+                              try {
+                                  String oldSub = sanitizeSubFolder(call.getString("oldSubFolder", ""));
+                                  String newSub = sanitizeSubFolder(call.getString("newSubFolder", ""));
+                                  if (oldSub.isEmpty() || newSub.isEmpty()) {
+                                      ret.put("ok", false);
+                                      call.resolve(ret);
+                                      return;
+                                  }
+                                  if (hasFullStorageAccess()) {
+                                      File root = Environment.getExternalStorageDirectory();
+                                      File oldDir = new File(root, SCRIPTS_SUBDIR + "/" + oldSub);
+                                      File newDir = new File(root, SCRIPTS_SUBDIR + "/" + newSub);
+                                      File parent = newDir.getParentFile();
+                                      if (parent != null && !parent.exists()) parent.mkdirs();
+                                      boolean ok = oldDir.exists() && oldDir.renameTo(newDir);
+                                      ret.put("ok", ok);
+                                  } else {
+                                      ret.put("ok", false);
+                                  }
+                              } catch (Exception e) {
+                                  ret.put("ok", false);
+                              }
+                              call.resolve(ret);
+                          }
+                      });
+                  }
+
+                  @PluginMethod
+                  public void deleteFolder(final PluginCall call) {
+                      EXECUTOR.execute(new Runnable() {
+                          @Override
+                          public void run() {
+                              JSObject ret = new JSObject();
+                              try {
+                                  String sub = sanitizeSubFolder(call.getString("subFolder", ""));
+                                  if (sub.isEmpty()) {
+                                      ret.put("ok", false);
+                                      call.resolve(ret);
+                                      return;
+                                  }
+                                  if (hasFullStorageAccess()) {
+                                      File dir = new File(Environment.getExternalStorageDirectory(), SCRIPTS_SUBDIR + "/" + sub);
+                                      deleteRecursive(dir);
+                                      ret.put("ok", !dir.exists());
                                   } else {
                                       ret.put("ok", false);
                                   }

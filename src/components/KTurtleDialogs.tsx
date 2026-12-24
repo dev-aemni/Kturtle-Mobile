@@ -13,8 +13,9 @@ import {
 } from 'lucide-react';
 import {
   checkNativeStorageAccess,
+  getProjectRelPath,
+  normalizeRelFolder,
   requestNativeStorageAccess,
-  sanitizeExportFilename,
   SavedProject,
   STORAGE_IMAGES_DIR,
   STORAGE_SCRIPTS_DIR,
@@ -215,7 +216,7 @@ export const SavedProjectsDialog: React.FC<ProjectsDialogProps> = ({
                       {lineCount} lines · {formatDate(proj.updatedAt)}
                     </div>
                     <div className="text-[10px] font-mono text-[#7f8c8d] truncate">
-                      {STORAGE_SCRIPTS_DIR}/{sanitizeExportFilename(proj.name, '.turtle')}
+                      {STORAGE_SCRIPTS_DIR}/{getProjectRelPath(proj)}
                     </div>
                   </div>
 
@@ -274,6 +275,7 @@ export const SavedProjectsDialog: React.FC<ProjectsDialogProps> = ({
 
 interface SaveAsDialogProps {
   initialName: string;
+  folder?: string;
   onSave: (name: string) => void;
   onClose: () => void;
   darkMode?: boolean;
@@ -281,11 +283,13 @@ interface SaveAsDialogProps {
 
 export const SaveAsDialog: React.FC<SaveAsDialogProps> = ({
   initialName,
+  folder,
   onSave,
   onClose,
   darkMode = false,
 }) => {
   const [name, setName] = useState(initialName);
+  const normFolder = normalizeRelFolder(folder);
 
   return (
     <div
@@ -319,7 +323,8 @@ export const SaveAsDialog: React.FC<SaveAsDialogProps> = ({
             }`}
           />
           <div className="text-[10px] font-mono text-[#7f8c8d] truncate">
-            {STORAGE_SCRIPTS_DIR}/{sanitizeExportFilename(name.trim() || 'untitled', '.turtle')}
+            {STORAGE_SCRIPTS_DIR}/
+            {getProjectRelPath({ name: name.trim() || 'untitled', folder: normFolder })}
           </div>
         </div>
         <div className="px-3 pb-2.5 flex justify-end gap-1.5">

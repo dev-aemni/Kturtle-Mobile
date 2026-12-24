@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   FileText,
+  Folder,
   FolderOpen,
   Save,
   Play,
@@ -32,22 +33,38 @@ import {
 } from '../kturtle/engine';
 import { TURTLE_EXAMPLES } from '../kturtle/examples';
 import {
+  addFolderToList,
   buildTimestampedImageName,
   copyCanvasImageToClipboard,
+  createNativeFolder,
+  deleteFolderInWorkspace,
+  deleteNativeFolder,
   deleteNativeScript,
   deleteProject,
   downloadAppFile,
   downloadDataUrl,
+  ensureTurtleFilename,
   exportTurtleFile,
+  getParentRelFolder,
+  getProjectRelPath,
+  joinRelPath,
   listNativeScripts,
+  loadSavedFolders,
   loadSavedProjects,
   loadWorkspaceSnapshot,
   mergeDiskScriptsIntoProjects,
+  moveProjectToFolder,
+  normalizeRelFolder,
+  persistFolders,
   RecentItem,
+  renameFolderInWorkspace,
+  renameNativeFolder,
   renameNativeScript,
   renameProject,
+  resolveImportRelPath,
   SavedProject,
   saveWorkspaceSnapshot,
+  stripTurtleExtension,
   upsertProject,
 } from '../kturtle/storage';
 import {
@@ -83,6 +100,7 @@ import {
 import { KTurtleAssistantDrawer } from './KTurtleAssistantDrawer';
 import { KTurtleEditor } from './KTurtleEditor';
 import { CanvasViewMode, PannableCanvas } from './PannableCanvas';
+import { ScriptsDrawer } from './ScriptsDrawer';
 import {
   ColorPickerDialog,
   ConfigureShortcutsDialog,
@@ -345,6 +363,8 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
   const snap = initialSnapRef.current;
 
   const [filename, setFilename] = useState(snap?.filename || 'flower');
+  const [activeFolder, setActiveFolder] = useState(() => normalizeRelFolder(snap?.activeFolder));
+  const [folders, setFolders] = useState<string[]>(() => loadSavedFolders());
   const [activeProjectId, setActiveProjectId] = useState<string | null>(
     snap?.activeProjectId ?? null
   );
@@ -427,7 +447,11 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
   const [cursorPos, setCursorPos] = useState({ line: 1, column: 1 });
   const [cursorWord, setCursorWord] = useState('');
   const [activeLine, setActiveLine] = useState<number | null>(null);
-  const [errorState, setErrorState] = useState<{ msg: string; line: number } | null>(null);
+  const [errorState, setErrorState] = useState<{
+    msg: string;
+    line: number;
+    file?: string | null;
+  } | null>(null);
 
   const [running, setRunning] = useState(false);
   const [paused, setPaused] = useState(false);
@@ -453,6 +477,7 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
   const [menuAnchor, setMenuAnchor] = useState<{ left: number; top: number } | null>(null);
   const [hadCanvasDrawing, setHadCanvasDrawing] = useState(Boolean(snap?.hadCanvasDrawing));
   const [projectsOpen, setProjectsOpen] = useState(false);
+  const [scriptsDrawerOpen, setScriptsDrawerOpen] = useState(false);
   const [saveAsOpen, setSaveAsOpen] = useState(false);
   const [directionOpen, setDirectionOpen] = useState(false);
   const [colorOpen, setColorOpen] = useState(false);
@@ -468,6 +493,8 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
   );
   const [assistantLoading, setAssistantLoading] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [unsavedPrompt, setUnsavedPrompt] = useState<{ run: () => void } | null>(null);
+  const afterSaveActionRef = useRef<(() => void) | null>(null);
   const [messageDialog, setMessageDialog] = useState<{ text: string; resolve: () => void } | null>(
     null
   );
@@ -491,6 +518,22 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
   const drawLogRef = useRef<DrawCommand[]>([]);
   const splitDragRef = useRef<{ startY: number; startPct: number } | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
+  const savedProjectsRef = useRef<SavedProject[]>(savedProjects);
+  const activeFolderRef = useRef<string>(activeFolder);
+  const filenameRef = useRef<string>(filename);
+  const edgeSwipeRef = useRef<{ x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    savedProjectsRef.current = savedProjects;
+  }, [savedProjects]);
+
+  useEffect(() => {
+    activeFolderRef.current = activeFolder;
+  }, [activeFolder]);
+
+  useEffect(() => {
+    filenameRef.current = filename;
+  }, [filename]);
 
   const flashNotice = useCallback((text: string) => {
     setStatusNotice(text);
@@ -525,15 +568,16 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
   }, [speed]);
 
   useEffect(() => {
-    const parsed = parseTurtleScript(code);
+    const parsed = parseTurtleScript(code, getProjectRelPath({ name: filename, folder: activeFolder }));
     setAstTree(parsed.ast);
-  }, [code]);
+  }, [activeFolder, code, filename]);
 
   // Auto-persist exact workspace state so nothing is ever lost after restart
   useEffect(() => {
     const timer = window.setTimeout(() => {
       saveWorkspaceSnapshot({
         filename,
+        activeFolder,
         activeProjectId,
         code,
         dirty,
@@ -561,6 +605,7 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
     }, 120);
     return () => window.clearTimeout(timer);
   }, [
+    activeFolder,
     activeProjectId,
     canvasMode,
     canvasSharePct,
@@ -806,7 +851,7 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
           setFunctions(funcs);
         },
         onLineChange: (line) => setActiveLine(line),
-        onError: (msg, line) => setErrorState({ msg, line }),
+        onError: (msg, line, file) => setErrorState({ msg, line, file: file ?? null }),
         onMessage: (text) =>
           new Promise<void>((resolve) => {
             setMessageDialog({ text, resolve });
@@ -819,6 +864,54 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
         getSpeed: () => speedRef.current,
         shouldAbort: () => abortRef.current,
         waitIfPaused,
+        resolveImport: async (target, fromFile) => {
+          const currentRel =
+            fromFile ||
+            joinRelPath(activeFolderRef.current, ensureTurtleFilename(filenameRef.current));
+          const targetRel = resolveImportRelPath(currentRel, target);
+          if (!targetRel) {
+            return { ok: false, error: `Invalid import path "${target}"` };
+          }
+          const lowerTarget = targetRel.toLowerCase();
+          const inMemory = savedProjectsRef.current.find(
+            (p) => getProjectRelPath(p).toLowerCase() === lowerTarget
+          );
+          if (inMemory) {
+            return {
+              ok: true,
+              code: inMemory.code,
+              filename: ensureTurtleFilename(inMemory.name),
+              path: targetRel,
+            };
+          }
+          // Fall back to reading directly from /sdcard/Kturtle/Scripts on native Android
+          const disk = await listNativeScripts();
+          if (disk.scripts.length > 0 || disk.folders.length > 0) {
+            if (disk.scripts.length > 0) {
+              const { projects: merged, changed } = mergeDiskScriptsIntoProjects(
+                savedProjectsRef.current,
+                disk.scripts
+              );
+              if (changed) {
+                savedProjectsRef.current = merged;
+                setSavedProjects(merged);
+              }
+            }
+            const onDisk = disk.scripts.find((s) => s.relPath.toLowerCase() === lowerTarget);
+            if (onDisk) {
+              return {
+                ok: true,
+                code: onDisk.code,
+                filename: onDisk.filename,
+                path: targetRel,
+              };
+            }
+          }
+          return {
+            ok: false,
+            error: `Cannot import "${targetRel}": file not found`,
+          };
+        },
       });
     }
     return interpreterRef.current;
@@ -855,7 +948,10 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
       const interp = getInterpreter();
-      await interp.run(scriptOverride ?? code, keepWorld);
+      const sourceFile = scriptOverride
+        ? null
+        : getProjectRelPath({ name: filename, folder: activeFolder });
+      await interp.run(scriptOverride ?? code, keepWorld, sourceFile);
 
       if (runSpeed) speedRef.current = prevSpeed;
       setHadCanvasDrawing(drawLogRef.current.length > 0);
@@ -863,7 +959,7 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
       setPaused(false);
       setActiveLine(null);
     },
-    [code, getInterpreter, running, showEditor]
+    [activeFolder, code, filename, getInterpreter, running, showEditor]
   );
 
   useEffect(() => {
@@ -875,7 +971,11 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
     if (s?.hadCanvasDrawing && typeof s.code === 'string' && s.code.trim()) {
       const prevSpeed = speedRef.current;
       speedRef.current = 'full-no-highlight';
-      void interp.run(s.code, false).finally(() => {
+      const sourceFile = getProjectRelPath({
+        name: s.filename || 'flower',
+        folder: normalizeRelFolder(s.activeFolder),
+      });
+      void interp.run(s.code, false, sourceFile).finally(() => {
         speedRef.current = prevSpeed;
       });
     }
@@ -936,7 +1036,20 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
     }
   };
 
-  const handleNew = useCallback(() => {
+  const guardUnsaved = useCallback(
+    (action: () => void) => {
+      if (dirty && code.trim().length > 0) {
+        setOpenMenu(null);
+        setActiveSubmenuLabel(null);
+        setUnsavedPrompt({ run: action });
+      } else {
+        action();
+      }
+    },
+    [code, dirty]
+  );
+
+  const performNew = useCallback(() => {
     handleAbort();
     setFilename('untitled');
     setActiveProjectId(null);
@@ -952,17 +1065,29 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
     setOpenMenu(null);
   }, [canvasMode, getInterpreter, handleAbort]);
 
+  const handleNew = useCallback(() => {
+    guardUnsaved(performNew);
+  }, [guardUnsaved, performNew]);
+
   // Save project (localStorage + automatic .turtle file in /sdcard/Kturtle/Scripts)
   const handleSaveInternal = useCallback(() => {
-    const { projects, saved } = upsertProject(savedProjects, filename, code, activeProjectId);
+    const { projects, saved } = upsertProject(
+      savedProjectsRef.current,
+      filename,
+      code,
+      activeProjectId,
+      activeFolder
+    );
+    savedProjectsRef.current = projects;
     setSavedProjects(projects);
     setActiveProjectId(saved.id);
     setFilename(saved.name);
+    setActiveFolder(normalizeRelFolder(saved.folder));
     setDirty(false);
     pushRecentItem({ name: saved.name, source: 'project', id: saved.id });
     setOpenMenu(null);
     setActiveSubmenuLabel(null);
-    void exportTurtleFile(saved.name, code).then((res) => {
+    void exportTurtleFile(saved.name, code, saved.folder).then((res) => {
       flashNotice(
         res.ok
           ? res.location
@@ -973,17 +1098,25 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
           : `Saved "${saved.name}"`
       );
     });
-  }, [activeProjectId, code, filename, flashNotice, pushRecentItem, savedProjects]);
+  }, [activeFolder, activeProjectId, code, filename, flashNotice, pushRecentItem]);
 
   const handleSaveAsSubmit = (newName: string) => {
-    const { projects, saved } = upsertProject(savedProjects, newName, code, null);
+    const { projects, saved } = upsertProject(
+      savedProjectsRef.current,
+      newName,
+      code,
+      null,
+      activeFolder
+    );
+    savedProjectsRef.current = projects;
     setSavedProjects(projects);
     setActiveProjectId(saved.id);
     setFilename(saved.name);
+    setActiveFolder(normalizeRelFolder(saved.folder));
     setDirty(false);
     pushRecentItem({ name: saved.name, source: 'project', id: saved.id });
     setSaveAsOpen(false);
-    void exportTurtleFile(saved.name, code).then((res) => {
+    void exportTurtleFile(saved.name, code, saved.folder).then((res) => {
       flashNotice(
         res.ok
           ? res.location
@@ -994,12 +1127,16 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
           : `Saved "${saved.name}"`
       );
     });
+    const pending = afterSaveActionRef.current;
+    afterSaveActionRef.current = null;
+    if (pending) pending();
   };
 
-  const handleOpenSavedProject = (proj: SavedProject) => {
+  const performOpenSavedProject = (proj: SavedProject) => {
     handleAbort();
     setActiveProjectId(proj.id);
     setFilename(proj.name);
+    setActiveFolder(normalizeRelFolder(proj.folder));
     setCode(proj.code);
     setUndoStack([]);
     setRedoStack([]);
@@ -1011,6 +1148,144 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
     pushRecentItem({ name: proj.name, source: 'project', id: proj.id });
     if (canvasMode === 'full') setCanvasMode('half');
     getInterpreter().resetWorld();
+  };
+
+  const handleOpenSavedProject = (proj: SavedProject) => {
+    guardUnsaved(() => performOpenSavedProject(proj));
+  };
+
+  const performCreateFileInFolder = (rawName: string, folder: string) => {
+    const cleanName = stripTurtleExtension(rawName);
+    const normFolder = normalizeRelFolder(folder);
+    const existing = savedProjectsRef.current.find(
+      (p) =>
+        p.name.toLowerCase() === cleanName.toLowerCase() &&
+        normalizeRelFolder(p.folder) === normFolder
+    );
+    if (existing) {
+      performOpenSavedProject(existing);
+      setScriptsDrawerOpen(false);
+      flashNotice(`Opened existing ${ensureTurtleFilename(existing.name)}`);
+      return;
+    }
+    const starter = `# ${ensureTurtleFilename(cleanName)}\n`;
+    const { projects, saved } = upsertProject(
+      savedProjectsRef.current,
+      cleanName,
+      starter,
+      null,
+      normFolder
+    );
+    savedProjectsRef.current = projects;
+    setSavedProjects(projects);
+    setActiveProjectId(saved.id);
+    setFilename(saved.name);
+    setActiveFolder(normFolder);
+    setCode(starter);
+    setUndoStack([]);
+    setRedoStack([]);
+    setDirty(false);
+    setErrorState(null);
+    setShowEditor(true);
+    setHadCanvasDrawing(false);
+    setScriptsDrawerOpen(false);
+    if (canvasMode === 'full') setCanvasMode('half');
+    pushRecentItem({ name: saved.name, source: 'project', id: saved.id });
+    void exportTurtleFile(saved.name, starter, normFolder);
+    flashNotice(`Created ${getProjectRelPath(saved)}`);
+  };
+
+  const handleCreateFileInFolder = (rawName: string, folder: string) => {
+    guardUnsaved(() => performCreateFileInFolder(rawName, folder));
+  };
+
+  const handleCreateFolderInWorkspace = (relFolder: string) => {
+    const norm = normalizeRelFolder(relFolder);
+    if (!norm) return;
+    setFolders((prev) => addFolderToList(prev, norm));
+    void createNativeFolder(norm);
+    flashNotice(`Created folder /${norm}`);
+  };
+
+  const handleRenameFileById = (id: string, newName: string) => {
+    const target = savedProjects.find((p) => p.id === id);
+    const clean = stripTurtleExtension(newName.trim());
+    if (!target || !clean) return;
+    const next = renameProject(savedProjects, id, clean);
+    setSavedProjects(next);
+    if (activeProjectId === id) setFilename(clean);
+    if (target.name !== clean) {
+      void renameNativeScript(target.name, clean, target.code, target.folder, target.folder);
+    }
+  };
+
+  const handleDeleteFileById = (id: string) => {
+    const target = savedProjects.find((p) => p.id === id);
+    const next = deleteProject(savedProjects, id);
+    setSavedProjects(next);
+    if (activeProjectId === id) setActiveProjectId(null);
+    if (target) void deleteNativeScript(target.name, target.folder);
+  };
+
+  const handleMoveFileById = (id: string, targetFolder: string) => {
+    const { projects, moved, oldFolder } = moveProjectToFolder(savedProjects, id, targetFolder);
+    if (!moved) return;
+    setSavedProjects(projects);
+    const normTarget = normalizeRelFolder(moved.folder);
+    if (activeProjectId === id) setActiveFolder(normTarget);
+    if (oldFolder !== normTarget) {
+      void renameNativeScript(moved.name, moved.name, moved.code, oldFolder, normTarget);
+      flashNotice(`Moved to ${getProjectRelPath(moved)}`);
+    }
+  };
+
+  const handleRenameFolderInWorkspace = (oldFolder: string, newFolder: string) => {
+    const oldNorm = normalizeRelFolder(oldFolder);
+    const newNorm = normalizeRelFolder(newFolder);
+    if (!oldNorm || !newNorm || oldNorm === newNorm) return;
+    const { projects: nextProj, folders: nextFolders } = renameFolderInWorkspace(
+      savedProjects,
+      folders,
+      oldNorm,
+      newNorm
+    );
+    setSavedProjects(nextProj);
+    setFolders(nextFolders);
+    setActiveFolder((cur) => {
+      const n = normalizeRelFolder(cur);
+      if (n.toLowerCase() === oldNorm.toLowerCase()) return newNorm;
+      if (n.toLowerCase().startsWith(`${oldNorm.toLowerCase()}/`)) {
+        return `${newNorm}${n.slice(oldNorm.length)}`;
+      }
+      return n;
+    });
+    void renameNativeFolder(oldNorm, newNorm);
+    flashNotice(`Renamed folder to /${newNorm}`);
+  };
+
+  const handleDeleteFolderInWorkspace = (targetFolder: string) => {
+    const targetNorm = normalizeRelFolder(targetFolder);
+    if (!targetNorm) return;
+    const {
+      projects: nextProj,
+      folders: nextFolders,
+      deletedProjects,
+    } = deleteFolderInWorkspace(savedProjects, folders, targetNorm);
+    setSavedProjects(nextProj);
+    setFolders(nextFolders);
+    if (activeProjectId && deletedProjects.some((p) => p.id === activeProjectId)) {
+      setActiveProjectId(null);
+    }
+    setActiveFolder((cur) => {
+      const n = normalizeRelFolder(cur).toLowerCase();
+      const t = targetNorm.toLowerCase();
+      if (n === t || n.startsWith(`${t}/`)) {
+        return getParentRelFolder(targetNorm);
+      }
+      return cur;
+    });
+    void deleteNativeFolder(targetNorm);
+    flashNotice(`Deleted folder /${targetNorm}`);
   };
 
   const handleExportHtml = () => {
@@ -1071,12 +1346,22 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
   };
 
   const syncDiskScripts = useCallback(() => {
-    void listNativeScripts().then((diskScripts) => {
-      if (diskScripts.length === 0) return;
-      setSavedProjects((prev) => {
-        const { projects, changed } = mergeDiskScriptsIntoProjects(prev, diskScripts);
-        return changed ? projects : prev;
-      });
+    void listNativeScripts().then(({ scripts: diskScripts, folders: diskFolders }) => {
+      if (diskScripts.length > 0) {
+        setSavedProjects((prev) => {
+          const { projects, changed } = mergeDiskScriptsIntoProjects(prev, diskScripts);
+          return changed ? projects : prev;
+        });
+      }
+      if (diskFolders.length > 0) {
+        setFolders((prev) => {
+          const mergedSet = new Set([...prev, ...diskFolders].map((f) => normalizeRelFolder(f)).filter(Boolean));
+          if (mergedSet.size === prev.length) return prev;
+          const next = Array.from(mergedSet).sort((a, b) => a.localeCompare(b));
+          persistFolders(next);
+          return next;
+        });
+      }
     });
   }, []);
 
@@ -1198,7 +1483,7 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
     }
   };
 
-  const loadExample = (name: string, exampleCode: string) => {
+  const performLoadExample = (name: string, exampleCode: string) => {
     handleAbort();
     setFilename(name);
     setActiveProjectId(null);
@@ -1214,6 +1499,10 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
     pushRecentItem({ name, source: 'example' });
     if (canvasMode === 'full') setCanvasMode('half');
     getInterpreter().resetWorld();
+  };
+
+  const loadExample = (name: string, exampleCode: string) => {
+    guardUnsaved(() => performLoadExample(name, exampleCode));
   };
 
   const handleShortcutChange = useCallback((actionId: ShortcutActionId, binding: string) => {
@@ -1302,16 +1591,22 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
       if (shortcutsOpen) return;
 
       if (e.key === 'Escape') {
-        if (openMenu) {
+        if (unsavedPrompt) {
+          setUnsavedPrompt(null);
+          afterSaveActionRef.current = null;
+        } else if (openMenu) {
           setOpenMenu(null);
           setActiveSubmenuLabel(null);
         } else if (speedMenuOpen) setSpeedMenuOpen(false);
         else if (findOpen || replaceOpen) {
           setFindOpen(false);
           setReplaceOpen(false);
-        } else if (projectsOpen) setProjectsOpen(false);
-        else if (saveAsOpen) setSaveAsOpen(false);
-        else if (directionOpen) setDirectionOpen(false);
+        } else if (scriptsDrawerOpen) setScriptsDrawerOpen(false);
+        else if (projectsOpen) setProjectsOpen(false);
+        else if (saveAsOpen) {
+          setSaveAsOpen(false);
+          afterSaveActionRef.current = null;
+        } else if (directionOpen) setDirectionOpen(false);
         else if (colorOpen) setColorOpen(false);
         else if (helpOpen) setHelpOpen(false);
         else if (handbookOpen) setHandbookOpen(false);
@@ -1449,6 +1744,7 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
     projectsOpen,
     replaceOpen,
     saveAsOpen,
+    scriptsDrawerOpen,
     shortcuts,
     shortcutsOpen,
     speedMenuOpen,
@@ -1456,6 +1752,7 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
     toggleCommentLines,
     toggleEditorPane,
     triggerFindNav,
+    unsavedPrompt,
   ]);
 
   const handleSplitPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -1515,11 +1812,18 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
       items: [
         { label: 'New', shortcut: shortcuts.file_new, action: handleNew },
         {
+          label: 'Workspace Files...',
+          action: () => setScriptsDrawerOpen(true),
+        },
+        {
           label: 'Saved Projects...',
           shortcut: shortcuts.file_open,
           action: () => setProjectsOpen(true),
         },
-        { label: 'Open from Device...', action: () => fileInputRef.current?.click() },
+        {
+          label: 'Open from Device...',
+          action: () => guardUnsaved(() => fileInputRef.current?.click()),
+        },
         { label: 'Recent Files', submenu: recentMenuItems },
         {
           label: 'Examples',
@@ -1598,7 +1902,7 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
           shortcut: shortcuts.edit_comment,
           action: toggleCommentLines,
         },
-        { label: 'Clear Editor', action: () => updateCode('') },
+        { label: 'Clear Editor', action: () => guardUnsaved(() => updateCode('')) },
       ],
     },
     {
@@ -1811,10 +2115,34 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
     : 'bg-[#fcfcfc]/98 border-[#bfc4c8] text-[#232629]';
   const fmtTip = (label: string, key?: string) => (key ? `${label} (${key})` : label);
 
+  const currentRelFile = getProjectRelPath({ name: filename, folder: activeFolder });
+
+  const handleWorkspaceTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (scriptsDrawerOpen || assistantOpen) return;
+    const t = e.touches[0];
+    if (!t || t.clientX > 24) return;
+    edgeSwipeRef.current = { x: t.clientX, y: t.clientY };
+  };
+
+  const handleWorkspaceTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    const start = edgeSwipeRef.current;
+    edgeSwipeRef.current = null;
+    if (!start) return;
+    const t = e.changedTouches[0];
+    if (!t) return;
+    const dx = t.clientX - start.x;
+    const dy = Math.abs(t.clientY - start.y);
+    if (dx > 55 && dy < 45) {
+      setScriptsDrawerOpen(true);
+    }
+  };
+
   return (
     <div
       className="flex flex-col w-full h-full overflow-hidden"
       style={{ backgroundColor: theme.appBg, color: theme.text }}
+      onTouchStart={handleWorkspaceTouchStart}
+      onTouchEnd={handleWorkspaceTouchEnd}
     >
       <input
         ref={fileInputRef}
@@ -1935,6 +2263,17 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
         >
           <FileText className="w-3.5 h-3.5" />
           <span className="hidden md:inline">New</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setScriptsDrawerOpen(true)}
+          className={`h-[24px] flex items-center gap-1 px-1.5 rounded-[2px] whitespace-nowrap shrink-0 ${subtleBtn}`}
+          title="Workspace Files (swipe from left edge)"
+          aria-label="Workspace Files"
+        >
+          <Folder className="w-3.5 h-3.5" />
+          <span className="hidden md:inline">Files</span>
         </button>
 
         <button
@@ -2227,7 +2566,7 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
           }`}
         >
           <span className="truncate">
-            Line {errorState.line}: {errorState.msg}
+            {errorState.file ? `${errorState.file} — ` : ''}Line {errorState.line}: {errorState.msg}
           </span>
           <button
             type="button"
@@ -2273,7 +2612,14 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
               showLineNumbers={showLineNumbers}
               syntaxHighlight={syntaxHighlight}
               activeLine={activeLine}
-              errorLine={showErrors ? errorState?.line ?? null : null}
+              errorLine={
+                showErrors &&
+                errorState &&
+                (!errorState.file ||
+                  errorState.file.toLowerCase() === currentRelFile.toLowerCase())
+                  ? errorState.line
+                  : null
+              }
               onCursorChange={(line, column) => setCursorPos({ line, column })}
               onWordChange={setCursorWord}
               textareaRef={editorTextareaRef}
@@ -2541,34 +2887,43 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
           activeProjectId={activeProjectId}
           darkMode={darkMode}
           onOpen={handleOpenSavedProject}
-          onDelete={(id) => {
-            const target = savedProjects.find((p) => p.id === id);
-            const next = deleteProject(savedProjects, id);
-            setSavedProjects(next);
-            if (activeProjectId === id) setActiveProjectId(null);
-            if (target) void deleteNativeScript(target.name);
-          }}
-          onRename={(id, newName) => {
-            const target = savedProjects.find((p) => p.id === id);
-            const clean = newName.trim();
-            const next = renameProject(savedProjects, id, newName);
-            setSavedProjects(next);
-            if (activeProjectId === id && clean) setFilename(clean);
-            if (target && clean && target.name !== clean) {
-              void renameNativeScript(target.name, clean, target.code);
-            }
-          }}
+          onDelete={handleDeleteFileById}
+          onRename={handleRenameFileById}
           onRefreshScripts={syncDiskScripts}
           onClose={() => setProjectsOpen(false)}
         />
       )}
 
+      <ScriptsDrawer
+        open={scriptsDrawerOpen}
+        onClose={() => setScriptsDrawerOpen(false)}
+        darkMode={darkMode}
+        projects={savedProjects}
+        folders={folders}
+        activeProjectId={activeProjectId}
+        currentFolder={activeFolder}
+        onChangeFolder={setActiveFolder}
+        onOpenProject={handleOpenSavedProject}
+        onCreateFile={handleCreateFileInFolder}
+        onCreateFolder={handleCreateFolderInWorkspace}
+        onRenameFile={handleRenameFileById}
+        onDeleteFile={handleDeleteFileById}
+        onMoveFile={handleMoveFileById}
+        onRenameFolder={handleRenameFolderInWorkspace}
+        onDeleteFolder={handleDeleteFolderInWorkspace}
+        onRefreshScripts={syncDiskScripts}
+      />
+
       {saveAsOpen && (
         <SaveAsDialog
           initialName={filename}
+          folder={activeFolder}
           darkMode={darkMode}
           onSave={handleSaveAsSubmit}
-          onClose={() => setSaveAsOpen(false)}
+          onClose={() => {
+            setSaveAsOpen(false);
+            afterSaveActionRef.current = null;
+          }}
         />
       )}
 
@@ -2710,13 +3065,20 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
                 latestCode = act.code;
                 updateCode(act.code);
               }
-              const { projects, saved } = upsertProject(savedProjects, act.name, codeToSave, null);
+              const { projects, saved } = upsertProject(
+                savedProjects,
+                act.name,
+                codeToSave,
+                null,
+                activeFolder
+              );
               setSavedProjects(projects);
               setActiveProjectId(saved.id);
               setFilename(saved.name);
+              setActiveFolder(normalizeRelFolder(saved.folder));
               setDirty(false);
               pushRecentItem({ name: saved.name, source: 'project', id: saved.id });
-              void exportTurtleFile(saved.name, codeToSave).then((res) => {
+              void exportTurtleFile(saved.name, codeToSave, saved.folder).then((res) => {
                 flashNotice(
                   res.ok && res.location ? `Saved ${res.location}` : `Saved "${saved.name}"`
                 );
@@ -2798,6 +3160,89 @@ export const KTurtleWorkspace: React.FC<KTurtleWorkspaceProps> = ({
               <div className={darkMode ? 'text-[#a3abb2]' : 'text-[#5a6066]'}>
                 TurtleScript educational programming environment with local saved projects, SVG/PNG/HTML export, customizable shortcuts, and high-DPI pan/zoom canvas.
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {unsavedPrompt && (
+        <div
+          className="fixed inset-0 z-[9600] bg-black/45 backdrop-blur-[2px] flex items-center justify-center p-4"
+          onClick={() => {
+            setUnsavedPrompt(null);
+            afterSaveActionRef.current = null;
+          }}
+        >
+          <div
+            className={`w-full max-w-[360px] border rounded-[4px] shadow-xl overflow-hidden ${
+              darkMode
+                ? 'bg-[#2a2e32] border-[#454b52] text-[#eff0f1]'
+                : 'bg-[#eff0f1] border-[#bfc4c8] text-[#232629]'
+            }`}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bg-gradient-to-b from-[#3b4650]/95 to-[#2b343d]/95 text-white px-3 py-1.5 text-[12px] font-medium flex items-center justify-between">
+              <span>Unsaved Changes — Kturtle</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setUnsavedPrompt(null);
+                  afterSaveActionRef.current = null;
+                }}
+                aria-label="Cancel"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <div className="p-3 text-[12.5px] leading-snug">
+              The script <span className="font-semibold">{ensureTurtleFilename(filename)}</span> has
+              unsaved changes. Do you want to save your changes first?
+            </div>
+            <div className="px-3 pb-3 flex items-center justify-end gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setUnsavedPrompt(null);
+                  afterSaveActionRef.current = null;
+                }}
+                className={`px-3 py-1 text-[11.5px] border hover:border-[#3daee9] rounded-[2px] ${
+                  darkMode ? 'bg-[#31363b] border-[#4f565e]' : 'bg-[#fcfcfc] border-[#bfc4c8]'
+                }`}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = unsavedPrompt.run;
+                  setUnsavedPrompt(null);
+                  next();
+                }}
+                className={`px-3 py-1 text-[11.5px] border rounded-[2px] ${
+                  darkMode
+                    ? 'bg-[#5c262b] border-[#7a3339] text-[#ffd4d8] hover:bg-[#6e2d33]'
+                    : 'bg-[#f8d7da] border-[#e5b3b8] text-[#721c24] hover:bg-[#f1c4c9]'
+                }`}
+              >
+                Don&apos;t Save
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = unsavedPrompt.run;
+                  setUnsavedPrompt(null);
+                  if (!activeProjectId && filename.trim().toLowerCase() === 'untitled') {
+                    afterSaveActionRef.current = next;
+                    setSaveAsOpen(true);
+                  } else {
+                    handleSaveInternal();
+                    next();
+                  }
+                }}
+                className="px-3.5 py-1 text-[11.5px] bg-[#3daee9] text-white rounded-[2px] hover:bg-[#31a0db]"
+              >
+                Save
+              </button>
             </div>
           </div>
         </div>

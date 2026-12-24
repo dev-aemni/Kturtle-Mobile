@@ -66,6 +66,8 @@ function tokenColorHex(token: Token, theme: KTurtleTheme): string {
         return theme.tokens.brace;
       }
       return theme.tokens.punctuation;
+    case 'error':
+      return theme.isDark ? '#ff6b6b' : '#c62828';
     default:
       return theme.tokens.plain;
   }
@@ -659,6 +661,7 @@ export const KTurtleEditor: React.FC<KTurtleEditorProps> = ({
                               fontWeight: 400,
                               fontStyle: 'normal',
                               lineHeight: 'inherit',
+                              textDecoration: tok.type === 'error' ? 'underline wavy #ef4444' : undefined,
                             }}
                           >
                             {tok.value}

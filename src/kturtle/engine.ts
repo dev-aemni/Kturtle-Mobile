@@ -13,6 +13,7 @@ export type TokenType =
   | 'identifier'
   | 'whitespace'
   | 'newline'
+  | 'error'
   | 'eof';
 
 export interface Token {
@@ -102,17 +103,26 @@ export type ExecutionSpeed =
   | 'slowest'
   | 'step';
 
+export interface ImportResolution {
+  ok: boolean;
+  code?: string;
+  filename?: string;
+  path?: string;
+  error?: string;
+}
+
 export interface RuntimeHooks {
   onStateChange: (state: TurtleState) => void;
   onDraw: (cmd: DrawCommand) => void;
   onInspectorUpdate: (vars: VariableEntry[], funcs: FunctionEntry[]) => void;
   onLineChange: (line: number | null) => void;
-  onError: (msg: string, line: number) => void;
+  onError: (msg: string, line: number, file?: string | null) => void;
   onMessage: (text: string) => Promise<void>;
   onAsk: (prompt: string) => Promise<string>;
   getSpeed: () => ExecutionSpeed;
   shouldAbort: () => boolean;
   waitIfPaused: (line: number) => Promise<void>;
+  resolveImport?: (target: string, fromFile: string | null) => Promise<ImportResolution>;
 }
 
 const CONTROL_KEYWORDS = new Set([
@@ -197,6 +207,7 @@ const KNOWN_COMMANDS = new Set([
   'ellipse',
   'rectangle',
   'triangle',
+  'import',
   ...Object.keys(COMMAND_ALIASES),
 ]);
 
@@ -247,6 +258,7 @@ const ARITY_MAP: Record<string, number> = {
   ellipse: 2,
   rectangle: 2,
   triangle: 4,
+  import: 1,
 };
 
 export function createInitialTurtleState(): TurtleState {
@@ -336,13 +348,20 @@ export function tokenize(code: string, includeWhitespace = false): Token[] {
       continue;
     }
 
-    // String
+    // String (unclosed quote stops at end of line and flags an 'error' token)
     if (ch === '"') {
       i += 1;
       column += 1;
       let str = '';
-      while (i < len && code[i] !== '"') {
-        if (code[i] === '\\' && i + 1 < len) {
+      let closed = false;
+      while (i < len && code[i] !== '\n' && code[i] !== '\r') {
+        if (code[i] === '"') {
+          closed = true;
+          i += 1;
+          column += 1;
+          break;
+        }
+        if (code[i] === '\\' && i + 1 < len && code[i + 1] !== '\n' && code[i + 1] !== '\r') {
           const next = code[i + 1];
           if (next === 'n') str += '\n';
           else if (next === 't') str += '\t';
@@ -350,21 +369,16 @@ export function tokenize(code: string, includeWhitespace = false): Token[] {
           i += 2;
           column += 2;
         } else {
-          if (code[i] === '\n') {
-            line += 1;
-            column = 1;
-          } else {
-            column += 1;
-          }
           str += code[i];
           i += 1;
+          column += 1;
         }
       }
-      if (i < len && code[i] === '"') {
-        i += 1;
-        column += 1;
+      if (!closed) {
+        push('error', includeWhitespace ? code.slice(start, i) : code.slice(start, i), startLine, startCol, start, i);
+      } else {
+        push('string', includeWhitespace ? code.slice(start, i) : str, startLine, startCol, start, i);
       }
-      push('string', includeWhitespace ? code.slice(start, i) : str, startLine, startCol, start, i);
       continue;
     }
 
@@ -376,21 +390,30 @@ export function tokenize(code: string, includeWhitespace = false): Token[] {
         i += 1;
         column += 1;
       }
-      push('variable', code.slice(start, i), startLine, startCol, start, i);
+      const varTok = code.slice(start, i);
+      if (varTok.length === 1) {
+        push('error', '$', startLine, startCol, start, i);
+      } else {
+        push('variable', varTok, startLine, startCol, start, i);
+      }
       continue;
     }
 
     // Number
     if (/[0-9]/.test(ch) || (ch === '.' && /[0-9]/.test(code[i + 1] || ''))) {
       let hasDot = ch === '.';
+      let badNum = false;
       i += 1;
       column += 1;
-      while (i < len && (/[0-9]/.test(code[i]) || (!hasDot && code[i] === '.'))) {
-        if (code[i] === '.') hasDot = true;
+      while (i < len && (/[0-9]/.test(code[i]) || code[i] === '.')) {
+        if (code[i] === '.') {
+          if (hasDot) badNum = true;
+          hasDot = true;
+        }
         i += 1;
         column += 1;
       }
-      push('number', code.slice(start, i), startLine, startCol, start, i);
+      push(badNum ? 'error' : 'number', code.slice(start, i), startLine, startCol, start, i);
       continue;
     }
 
@@ -437,10 +460,10 @@ export function tokenize(code: string, includeWhitespace = false): Token[] {
       continue;
     }
 
-    // Unknown char
+    // Unknown/invalid character
     i += 1;
     column += 1;
-    push('punctuation', ch, startLine, startCol, start, i);
+    push('error', ch, startLine, startCol, start, i);
   }
 
   if (!includeWhitespace) {
@@ -451,9 +474,21 @@ export function tokenize(code: string, includeWhitespace = false): Token[] {
 
 class ParseError extends Error {
   line: number;
-  constructor(msg: string, line: number) {
+  file?: string | null;
+  constructor(msg: string, line: number, file?: string | null) {
     super(msg);
     this.line = line;
+    this.file = file;
+  }
+}
+
+class RuntimeError extends Error {
+  line: number;
+  file?: string | null;
+  constructor(msg: string, line: number, file?: string | null) {
+    super(msg);
+    this.line = line;
+    this.file = file;
   }
 }
 
@@ -531,14 +566,46 @@ class Parser {
     }
     const close = this.peek();
     if (close.type !== 'punctuation' || close.value !== '}') {
-      throw new ParseError(`Expected '}' to close block`, close.line);
+      throw new ParseError(`Unclosed '{' opened at line ${open.line} (missing '}')`, open.line);
     }
     this.next();
     return stmts;
   }
 
+  private isEndOfExpr(tok: Token): boolean {
+    return (
+      tok.type === 'eof' ||
+      tok.type === 'newline' ||
+      (tok.type === 'punctuation' && (tok.value === '}' || tok.value === ';' || tok.value === '{'))
+    );
+  }
+
+  private describeToken(tok: Token): string {
+    if (tok.type === 'eof') return 'end of file';
+    if (tok.type === 'newline') return 'end of line';
+    return `'${tok.value}'`;
+  }
+
   private parseStatement(): AstNode {
     const tok = this.peek();
+
+    if (tok.type === 'error') {
+      if (tok.value.startsWith('"')) {
+        throw new ParseError(`Unclosed string: missing closing '"'`, tok.line);
+      }
+      if (tok.value === '$') {
+        throw new ParseError(`Missing variable name after '$'`, tok.line);
+      }
+      if (/^[0-9.]+$/.test(tok.value)) {
+        throw new ParseError(`Invalid number '${tok.value}'`, tok.line);
+      }
+      throw new ParseError(`Unexpected character '${tok.value}'`, tok.line);
+    }
+
+    if (tok.type === 'punctuation' && (tok.value === '}' || tok.value === ')')) {
+      const pair = tok.value === '}' ? '{' : '(';
+      throw new ParseError(`Unexpected '${tok.value}' with no matching '${pair}'`, tok.line);
+    }
 
     if (tok.type === 'keyword') {
       const kw = tok.value.toLowerCase();
@@ -556,6 +623,9 @@ class Parser {
         this.next();
         return { kind: 'Exit', label: 'exit', line: tok.line, column: tok.column };
       }
+      if (kw === 'else') {
+        throw new ParseError(`'else' without a matching 'if'`, tok.line);
+      }
     }
 
     if (tok.type === 'variable') {
@@ -563,6 +633,9 @@ class Parser {
       if (nextTok.type === 'operator' && nextTok.value === '=') {
         this.next();
         this.next();
+        if (this.isEndOfExpr(this.peek())) {
+          throw new ParseError(`Missing value after '=' for variable '${tok.value}'`, tok.line);
+        }
         const expr = this.parseExpression();
         return {
           kind: 'Assign',
@@ -585,6 +658,9 @@ class Parser {
 
   private parseRepeat(): AstNode {
     const tok = this.next();
+    if (this.isEndOfExpr(this.peek())) {
+      throw new ParseError(`Missing repeat count after 'repeat'`, tok.line);
+    }
     const count = this.parseExpression();
     const body = this.parseBlock();
     return {
@@ -599,6 +675,9 @@ class Parser {
 
   private parseWhile(): AstNode {
     const tok = this.next();
+    if (this.isEndOfExpr(this.peek())) {
+      throw new ParseError(`Missing condition after 'while'`, tok.line);
+    }
     const cond = this.parseExpression();
     const body = this.parseBlock();
     return {
@@ -614,6 +693,9 @@ class Parser {
 
   private parseIf(): AstNode {
     const tok = this.next();
+    if (this.isEndOfExpr(this.peek())) {
+      throw new ParseError(`Missing condition after 'if'`, tok.line);
+    }
     const cond = this.parseExpression();
     const thenBody = this.parseBlock();
     let elseBody: AstNode[] = [];
@@ -783,16 +865,21 @@ class Parser {
 
     if (!isStatement && this.shouldParseWrappedArgs(expected)) {
       // Allow optional parenthesized call in expression position (e.g. mod(a, b) or sin(x))
-      this.next();
+      const openParen = this.next();
       if (!(this.peek().type === 'punctuation' && this.peek().value === ')')) {
         args.push(this.parseExpression());
         while (this.peek().type === 'punctuation' && this.peek().value === ',') {
           this.next();
+          if (this.peek().type === 'punctuation' && this.peek().value === ')') {
+            throw new ParseError(`Missing argument after ',' in '${nameTok.value}'`, this.peek().line);
+          }
           args.push(this.parseExpression());
         }
       }
       if (this.peek().type === 'punctuation' && this.peek().value === ')') {
         this.next();
+      } else {
+        throw new ParseError(`Unclosed '(' opened at line ${openParen.line} (missing ')')`, openParen.line);
       }
     } else if (expected !== undefined) {
       for (let i = 0; i < expected; i++) {
@@ -1029,13 +1116,29 @@ class Parser {
       };
     }
 
+    if (tok.type === 'error') {
+      if (tok.value.startsWith('"')) {
+        throw new ParseError(`Unclosed string: missing closing '"'`, tok.line);
+      }
+      if (tok.value === '$') {
+        throw new ParseError(`Missing variable name after '$'`, tok.line);
+      }
+      if (/^[0-9.]+$/.test(tok.value)) {
+        throw new ParseError(`Invalid number '${tok.value}'`, tok.line);
+      }
+      throw new ParseError(`Unexpected character '${tok.value}'`, tok.line);
+    }
+
     if (tok.type === 'punctuation' && tok.value === '(') {
       this.next();
+      if (this.peek().type === 'punctuation' && this.peek().value === ')') {
+        throw new ParseError(`Empty parentheses '()' — expected a value inside`, tok.line);
+      }
       const expr = this.parseExpression();
       if (this.peek().type === 'punctuation' && this.peek().value === ')') {
         this.next();
       } else {
-        throw new ParseError(`Expected closing ')'`, this.peek().line);
+        throw new ParseError(`Unclosed '(' opened at line ${tok.line} (missing ')')`, tok.line);
       }
       return expr;
     }
@@ -1058,21 +1161,92 @@ class Parser {
       return this.parseCall(false);
     }
 
-    throw new ParseError(`Unexpected token '${tok.value || 'end of file'}'`, tok.line);
+    if (tok.type === 'newline' || tok.type === 'eof') {
+      const prev = this.peek(-1);
+      if (prev && (prev.type === 'operator' || (prev.type === 'keyword' && ['and', 'or', 'not'].includes(prev.value.toLowerCase())))) {
+        throw new ParseError(`Missing value after '${prev.value}'`, prev.line);
+      }
+      throw new ParseError(`Unexpected ${this.describeToken(tok)}`, prev?.line || tok.line);
+    }
+    throw new ParseError(`Unexpected token ${this.describeToken(tok)}`, tok.line);
   }
 }
 
-export function parseTurtleScript(code: string): { ast: AstNode | null; error: string | null; errorLine: number | null } {
+function findClosestCommand(input: string): string | null {
+  const target = input.toLowerCase();
+  if (target.length < 2) return null;
+  let best: string | null = null;
+  let bestDist = 3;
+  KNOWN_COMMANDS.forEach((cmd) => {
+    if (Math.abs(cmd.length - target.length) > 2) return;
+    const m = target.length;
+    const n = cmd.length;
+    const dp: number[] = Array.from({ length: n + 1 }, (_, j) => j);
+    for (let i = 1; i <= m; i++) {
+      let prev = dp[0];
+      dp[0] = i;
+      for (let j = 1; j <= n; j++) {
+        const tmp = dp[j];
+        const cost = target[i - 1] === cmd[j - 1] ? 0 : 1;
+        dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + cost);
+        prev = tmp;
+      }
+    }
+    if (dp[n] < bestDist) {
+      bestDist = dp[n];
+      best = cmd;
+    }
+  });
+  return best;
+}
+
+export function parseTurtleScript(
+  code: string,
+  file?: string | null
+): { ast: AstNode | null; error: string | null; errorLine: number | null; errorFile?: string | null } {
   try {
     const tokens = tokenize(code, false);
+    const badTok = tokens.find((t) => t.type === 'error');
+    if (badTok) {
+      if (badTok.value.startsWith('"')) {
+        return {
+          ast: null,
+          error: `Unclosed string: missing closing '"'`,
+          errorLine: badTok.line,
+          errorFile: file ?? null,
+        };
+      }
+      if (badTok.value === '$') {
+        return {
+          ast: null,
+          error: `Missing variable name after '$'`,
+          errorLine: badTok.line,
+          errorFile: file ?? null,
+        };
+      }
+      if (/^[0-9.]+$/.test(badTok.value)) {
+        return {
+          ast: null,
+          error: `Invalid number '${badTok.value}'`,
+          errorLine: badTok.line,
+          errorFile: file ?? null,
+        };
+      }
+      return {
+        ast: null,
+        error: `Unexpected character '${badTok.value}'`,
+        errorLine: badTok.line,
+        errorFile: file ?? null,
+      };
+    }
     const parser = new Parser(tokens);
     const ast = parser.parse();
-    return { ast, error: null, errorLine: null };
+    return { ast, error: null, errorLine: null, errorFile: file ?? null };
   } catch (err) {
     if (err instanceof ParseError) {
-      return { ast: null, error: err.message, errorLine: err.line };
+      return { ast: null, error: err.message, errorLine: err.line, errorFile: err.file ?? file ?? null };
     }
-    return { ast: null, error: String(err), errorLine: 1 };
+    return { ast: null, error: String(err), errorLine: 1, errorFile: file ?? null };
   }
 }
 
@@ -1223,7 +1397,7 @@ function toNum(v: TurtleValue): number {
 function toNumStrict(v: TurtleValue, line: number): number {
   if (typeof v === 'number') {
     if (!Number.isFinite(v)) {
-      throw new Error(`Invalid number at line ${line}`);
+      throw new RuntimeError(`Math result overflowed (not a finite number)`, line);
     }
     return v;
   }
@@ -1231,7 +1405,7 @@ function toNumStrict(v: TurtleValue, line: number): number {
   if (typeof v === 'string') {
     const n = parseStrictNumericString(v);
     if (n === null) {
-      throw new Error(`Cannot use "${v}" as a number at line ${line}`);
+      throw new RuntimeError(`Cannot use "${v}" as a number`, line);
     }
     return n;
   }
@@ -1270,9 +1444,16 @@ export class TurtleInterpreter {
   public state: TurtleState = createInitialTurtleState();
   private globals = new Map<string, TurtleValue>();
   private scopes: Map<string, TurtleValue>[] = [];
-  private functions = new Map<string, { params: string[]; body: AstNode[]; line: number; displayName: string }>();
+  private functions = new Map<
+    string,
+    { params: string[]; body: AstNode[]; line: number; displayName: string; file?: string | null }
+  >();
   private hooks: RuntimeHooks;
   private stepCount = 0;
+  private importedFiles = new Set<string>();
+  private activeFile: string | null = null;
+  private mainFile: string | null = null;
+  private importDepth = 0;
 
   constructor(hooks: RuntimeHooks) {
     this.hooks = hooks;
@@ -1283,6 +1464,10 @@ export class TurtleInterpreter {
     this.globals.clear();
     this.scopes = [];
     this.functions.clear();
+    this.importedFiles.clear();
+    this.activeFile = null;
+    this.mainFile = null;
+    this.importDepth = 0;
     this.hooks.onDraw({ type: 'canvasSize', width: 400, height: 400 });
     this.hooks.onDraw({ type: 'canvasColor', r: 255, g: 255, b: 255 });
     this.hooks.onDraw({ type: 'clear' });
@@ -1290,12 +1475,19 @@ export class TurtleInterpreter {
     this.emitInspector();
   }
 
-  private getVar(name: string): TurtleValue {
+  private getVar(name: string, line: number): TurtleValue {
     const key = name.toLowerCase();
     for (let i = this.scopes.length - 1; i >= 0; i--) {
       if (this.scopes[i].has(key)) return this.scopes[i].get(key) ?? null;
     }
-    return this.globals.get(key) ?? 0;
+    if (this.globals.has(key)) {
+      return this.globals.get(key) ?? null;
+    }
+    throw new RuntimeError(
+      `Variable '${name}' has no value yet (assign it before using it)`,
+      line,
+      this.activeFile
+    );
   }
 
   private setVar(name: string, val: TurtleValue): void {
@@ -1332,22 +1524,8 @@ export class TurtleInterpreter {
     this.hooks.onInspectorUpdate(vars, funcs);
   }
 
-  public async run(code: string, keepWorld = false): Promise<AstNode | null> {
-    if (!keepWorld) {
-      this.globals.clear();
-      this.scopes = [];
-      this.functions.clear();
-    }
-    this.stepCount = 0;
-
-    const { ast, error, errorLine } = parseTurtleScript(code);
-    if (error || !ast) {
-      this.hooks.onError(error || 'Syntax error', errorLine || 1);
-      return null;
-    }
-
-    // Hoist learn declarations
-    for (const stmt of ast.children || []) {
+  private hoistFunctions(stmts: AstNode[], file: string | null): void {
+    for (const stmt of stmts) {
       if (stmt.kind === 'Learn') {
         const name = String(stmt.name);
         this.functions.set(name.toLowerCase(), {
@@ -1355,9 +1533,35 @@ export class TurtleInterpreter {
           params: stmt.params as string[],
           body: stmt.body as AstNode[],
           line: stmt.line,
+          file,
         });
       }
     }
+  }
+
+  public async run(code: string, keepWorld = false, sourceFile: string | null = null): Promise<AstNode | null> {
+    if (!keepWorld) {
+      this.globals.clear();
+      this.scopes = [];
+      this.functions.clear();
+    }
+    this.stepCount = 0;
+    this.importedFiles.clear();
+    this.importDepth = 0;
+    this.mainFile = sourceFile;
+    this.activeFile = sourceFile;
+    if (sourceFile) {
+      this.importedFiles.add(sourceFile.replace(/\\/g, '/').toLowerCase());
+    }
+
+    const { ast, error, errorLine, errorFile } = parseTurtleScript(code, sourceFile);
+    if (error || !ast) {
+      this.hooks.onError(error || 'Syntax error', errorLine || 1, errorFile ?? sourceFile);
+      return null;
+    }
+
+    // Hoist learn declarations
+    this.hoistFunctions(ast.children || [], sourceFile);
     this.emitInspector();
 
     try {
@@ -1367,13 +1571,18 @@ export class TurtleInterpreter {
         if (e.kind === 'exit') return ast;
       } else if (e instanceof Error && e.message === '__ABORT__') {
         return ast;
+      } else if (e instanceof ParseError || e instanceof RuntimeError) {
+        const errFile = e.file !== undefined ? e.file : this.activeFile;
+        this.hooks.onError(e.message, e.line, errFile ?? null);
       } else {
         const errMsg = e instanceof Error ? e.message : String(e);
         const lineMatch = errMsg.match(/at line (\d+)/i);
         const errLine = lineMatch ? Number(lineMatch[1]) : 1;
-        this.hooks.onError(errMsg, errLine);
+        this.hooks.onError(errMsg, errLine, this.activeFile);
       }
     } finally {
+      this.activeFile = null;
+      this.importDepth = 0;
       this.hooks.onLineChange(null);
       this.hooks.onStateChange({ ...this.state });
       this.emitInspector();
@@ -1387,7 +1596,7 @@ export class TurtleInterpreter {
     }
     await this.hooks.waitIfPaused(line);
     const speed = this.hooks.getSpeed();
-    if (speed !== 'full-no-highlight') {
+    if (speed !== 'full-no-highlight' && this.importDepth === 0 && this.activeFile === this.mainFile) {
       this.hooks.onLineChange(line);
     }
     this.stepCount++;
@@ -1436,7 +1645,7 @@ export class TurtleInterpreter {
         return node.value as TurtleValue;
 
       case 'Variable':
-        return this.getVar(node.name as string);
+        return this.getVar(node.name as string, node.line);
 
       case 'Assign': {
         const val = await this.execNode((node.children as AstNode[])[0]);
@@ -1485,14 +1694,20 @@ export class TurtleInterpreter {
 
       case 'For': {
         const varName = node.varName as string;
-        const start = toNum(await this.execNode(node.startExpr as AstNode));
-        const end = toNum(await this.execNode(node.endExpr as AstNode));
-        const step = node.stepExpr ? toNum(await this.execNode(node.stepExpr as AstNode)) : start <= end ? 1 : -1;
-        if (step === 0) return null;
+        const start = toNumStrict(await this.execNode(node.startExpr as AstNode), node.line);
+        const end = toNumStrict(await this.execNode(node.endExpr as AstNode), node.line);
+        const step = node.stepExpr
+          ? toNumStrict(await this.execNode(node.stepExpr as AstNode), node.line)
+          : start <= end
+          ? 1
+          : -1;
+        if (step === 0) {
+          throw new RuntimeError(`Step value in 'for' loop cannot be 0`, node.line);
+        }
         const body = node.body as AstNode[];
         let guard = 0;
         for (let v = start; step > 0 ? v <= end : v >= end; v += step) {
-          if (++guard > 50000) throw new Error('For loop exceeded maximum iterations');
+          if (++guard > 50000) throw new RuntimeError('For loop exceeded maximum iterations', node.line);
           this.setVar(varName, v);
           try {
             await this.execBlock(body);
@@ -1528,21 +1743,38 @@ export class TurtleInterpreter {
         const r = await this.execNode(node.right as AstNode);
         if (op === '+') {
           if (typeof l === 'string' || typeof r === 'string') return toStr(l) + toStr(r);
-          return toNumStrict(l, node.line) + toNumStrict(r, node.line);
+          const res = toNumStrict(l, node.line) + toNumStrict(r, node.line);
+          if (!Number.isFinite(res)) throw new RuntimeError(`Math result overflowed (not a finite number)`, node.line);
+          return res;
         }
-        if (op === '-') return toNumStrict(l, node.line) - toNumStrict(r, node.line);
-        if (op === '*') return toNumStrict(l, node.line) * toNumStrict(r, node.line);
+        if (op === '-') {
+          const res = toNumStrict(l, node.line) - toNumStrict(r, node.line);
+          if (!Number.isFinite(res)) throw new RuntimeError(`Math result overflowed (not a finite number)`, node.line);
+          return res;
+        }
+        if (op === '*') {
+          const res = toNumStrict(l, node.line) * toNumStrict(r, node.line);
+          if (!Number.isFinite(res)) throw new RuntimeError(`Math result overflowed (not a finite number)`, node.line);
+          return res;
+        }
         if (op === '/') {
           const d = toNumStrict(r, node.line);
-          return d === 0 ? 0 : toNumStrict(l, node.line) / d;
+          if (d === 0) throw new RuntimeError(`Cannot divide by zero`, node.line);
+          const res = toNumStrict(l, node.line) / d;
+          if (!Number.isFinite(res)) throw new RuntimeError(`Math result overflowed (not a finite number)`, node.line);
+          return res;
         }
-        if (op === '^') return Math.pow(toNumStrict(l, node.line), toNumStrict(r, node.line));
+        if (op === '^') {
+          const res = Math.pow(toNumStrict(l, node.line), toNumStrict(r, node.line));
+          if (!Number.isFinite(res)) throw new RuntimeError(`Math result overflowed (not a finite number)`, node.line);
+          return res;
+        }
         if (op === '==') return l === r || (typeof l !== 'string' && typeof r !== 'string' && toNum(l) === toNum(r));
         if (op === '!=') return !(l === r || (typeof l !== 'string' && typeof r !== 'string' && toNum(l) === toNum(r)));
-        if (op === '<') return toNum(l) < toNum(r);
-        if (op === '>') return toNum(l) > toNum(r);
-        if (op === '<=') return toNum(l) <= toNum(r);
-        if (op === '>=') return toNum(l) >= toNum(r);
+        if (op === '<') return toNumStrict(l, node.line) < toNumStrict(r, node.line);
+        if (op === '>') return toNumStrict(l, node.line) > toNumStrict(r, node.line);
+        if (op === '<=') return toNumStrict(l, node.line) <= toNumStrict(r, node.line);
+        if (op === '>=') return toNumStrict(l, node.line) >= toNumStrict(r, node.line);
         if (op === 'and') return toBool(l) && toBool(r);
         if (op === 'or') return toBool(l) || toBool(r);
         return null;
@@ -1585,23 +1817,36 @@ export class TurtleInterpreter {
       this.hooks.onStateChange({ ...this.state });
     };
 
+    const requireArgs = (min: number, label = node.name as string) => {
+      if (args.length < min) {
+        const plural = min === 1 ? 'argument' : 'arguments';
+        throw new RuntimeError(`'${label}' requires ${min} ${plural} (got ${args.length})`, node.line);
+      }
+    };
+    const numArg = (idx: number) => toNumStrict(args[idx], node.line);
+
     switch (cmd) {
       case 'forward':
-        move(toNum(args[0]));
+        requireArgs(1);
+        move(numArg(0));
         return null;
       case 'backward':
-        move(-toNum(args[0]));
+        requireArgs(1);
+        move(-numArg(0));
         return null;
       case 'turnleft':
-        this.state.direction = (this.state.direction - toNum(args[0])) % 360;
+        requireArgs(1);
+        this.state.direction = (this.state.direction - numArg(0)) % 360;
         this.hooks.onStateChange({ ...this.state });
         return null;
       case 'turnright':
-        this.state.direction = (this.state.direction + toNum(args[0])) % 360;
+        requireArgs(1);
+        this.state.direction = (this.state.direction + numArg(0)) % 360;
         this.hooks.onStateChange({ ...this.state });
         return null;
       case 'direction':
-        this.state.direction = toNum(args[0]) % 360;
+        requireArgs(1);
+        this.state.direction = numArg(0) % 360;
         this.hooks.onStateChange({ ...this.state });
         return null;
       case 'getdirection':
@@ -1612,16 +1857,19 @@ export class TurtleInterpreter {
         this.hooks.onStateChange({ ...this.state });
         return null;
       case 'go':
-        this.state.x = toNum(args[0]);
-        this.state.y = toNum(args[1]);
+        requireArgs(2);
+        this.state.x = numArg(0);
+        this.state.y = numArg(1);
         this.hooks.onStateChange({ ...this.state });
         return null;
       case 'gox':
-        this.state.x = toNum(args[0]);
+        requireArgs(1);
+        this.state.x = numArg(0);
         this.hooks.onStateChange({ ...this.state });
         return null;
       case 'goy':
-        this.state.y = toNum(args[0]);
+        requireArgs(1);
+        this.state.y = numArg(0);
         this.hooks.onStateChange({ ...this.state });
         return null;
       case 'getx':
@@ -1637,16 +1885,19 @@ export class TurtleInterpreter {
         this.hooks.onStateChange({ ...this.state });
         return null;
       case 'penwidth':
-        this.state.penWidth = Math.max(0.5, toNum(args[0]));
+        requireArgs(1);
+        this.state.penWidth = Math.max(0.5, numArg(0));
         this.hooks.onStateChange({ ...this.state });
         return null;
       case 'pencolor':
-        this.state.penColor = [clampByte(toNum(args[0])), clampByte(toNum(args[1])), clampByte(toNum(args[2]))];
+        requireArgs(3);
+        this.state.penColor = [clampByte(numArg(0)), clampByte(numArg(1)), clampByte(numArg(2))];
         this.hooks.onStateChange({ ...this.state });
         return null;
       case 'canvassize': {
-        const w = Math.max(100, Math.min(2000, Math.round(toNum(args[0]))));
-        const h = Math.max(100, Math.min(2000, Math.round(toNum(args[1]))));
+        requireArgs(2);
+        const w = Math.max(100, Math.min(2000, Math.round(numArg(0))));
+        const h = Math.max(100, Math.min(2000, Math.round(numArg(1))));
         this.state.canvasWidth = w;
         this.state.canvasHeight = h;
         this.hooks.onDraw({ type: 'canvasSize', width: w, height: h });
@@ -1654,9 +1905,10 @@ export class TurtleInterpreter {
         return null;
       }
       case 'canvascolor': {
-        const r = clampByte(toNum(args[0]));
-        const g = clampByte(toNum(args[1]));
-        const b = clampByte(toNum(args[2]));
+        requireArgs(3);
+        const r = clampByte(numArg(0));
+        const g = clampByte(numArg(1));
+        const b = clampByte(numArg(2));
         this.state.canvasColor = [r, g, b];
         this.hooks.onDraw({ type: 'canvasColor', r, g, b });
         this.hooks.onStateChange({ ...this.state });
@@ -1683,10 +1935,12 @@ export class TurtleInterpreter {
         this.hooks.onStateChange({ ...this.state });
         return null;
       case 'fontsize':
-        this.state.fontSize = Math.max(6, Math.min(120, toNum(args[0])));
+        requireArgs(1);
+        this.state.fontSize = Math.max(6, Math.min(120, numArg(0)));
         this.hooks.onStateChange({ ...this.state });
         return null;
       case 'print':
+        requireArgs(1);
         this.hooks.onDraw({
           type: 'text',
           x: this.state.x,
@@ -1698,50 +1952,80 @@ export class TurtleInterpreter {
         });
         return null;
       case 'wait':
-        await sleep(Math.max(0, Math.min(10000, toNum(args[0]) * 1000)));
+        requireArgs(1);
+        await sleep(Math.max(0, Math.min(10000, numArg(0) * 1000)));
         return null;
       case 'round':
-        return Math.round(toNum(args[0]));
+        requireArgs(1);
+        return Math.round(numArg(0));
       case 'random': {
-        const a = toNum(args[0]);
-        const b = toNum(args[1]);
+        requireArgs(2);
+        const a = numArg(0);
+        const b = numArg(1);
         const min = Math.min(a, b);
         const max = Math.max(a, b);
         return min + Math.random() * (max - min);
       }
       case 'mod': {
-        const d = toNum(args[1]);
-        return d === 0 ? 0 : toNum(args[0]) % d;
+        requireArgs(2);
+        const a = numArg(0);
+        const d = numArg(1);
+        if (d === 0) throw new RuntimeError(`Cannot use 'mod' with divisor 0`, node.line);
+        return a % d;
       }
-      case 'sqrt':
-        return Math.sqrt(Math.max(0, toNum(args[0])));
-      case 'exp':
-        return Math.exp(toNum(args[0]));
+      case 'sqrt': {
+        requireArgs(1);
+        const v = numArg(0);
+        if (v < 0) throw new RuntimeError(`Cannot take sqrt of a negative number (${v})`, node.line);
+        return Math.sqrt(v);
+      }
+      case 'exp': {
+        requireArgs(1);
+        const res = Math.exp(numArg(0));
+        if (!Number.isFinite(res)) throw new RuntimeError(`Math result overflowed (not a finite number)`, node.line);
+        return res;
+      }
       case 'pi':
         return Math.PI;
       case 'sin':
-        return Math.sin((toNum(args[0]) * Math.PI) / 180);
+        requireArgs(1);
+        return Math.sin((numArg(0) * Math.PI) / 180);
       case 'cos':
-        return Math.cos((toNum(args[0]) * Math.PI) / 180);
+        requireArgs(1);
+        return Math.cos((numArg(0) * Math.PI) / 180);
       case 'tan':
-        return Math.tan((toNum(args[0]) * Math.PI) / 180);
-      case 'arcsin':
-        return (Math.asin(Math.max(-1, Math.min(1, toNum(args[0])))) * 180) / Math.PI;
-      case 'arccos':
-        return (Math.acos(Math.max(-1, Math.min(1, toNum(args[0])))) * 180) / Math.PI;
+        requireArgs(1);
+        return Math.tan((numArg(0) * Math.PI) / 180);
+      case 'arcsin': {
+        requireArgs(1);
+        const v = numArg(0);
+        if (v < -1 || v > 1) throw new RuntimeError(`Input to 'arcsin' must be between -1 and 1 (got ${v})`, node.line);
+        return (Math.asin(v) * 180) / Math.PI;
+      }
+      case 'arccos': {
+        requireArgs(1);
+        const v = numArg(0);
+        if (v < -1 || v > 1) throw new RuntimeError(`Input to 'arccos' must be between -1 and 1 (got ${v})`, node.line);
+        return (Math.acos(v) * 180) / Math.PI;
+      }
       case 'arctan':
-        return (Math.atan(toNum(args[0])) * 180) / Math.PI;
+        requireArgs(1);
+        return (Math.atan(numArg(0)) * 180) / Math.PI;
       case 'message':
+        requireArgs(1);
         await this.hooks.onMessage(toStr(args[0]));
         return null;
       case 'ask':
+        requireArgs(1);
         return parseAskInput(await this.hooks.onAsk(toStr(args[0])));
       case 'assert':
+        requireArgs(1);
         if (!toBool(args[0])) {
-          throw new Error(`Assertion failed at line ${node.line}`);
+          throw new RuntimeError(`Assertion failed`, node.line);
         }
         return null;
       case 'rectangle':
+        requireArgs(2);
         this.hooks.onDraw({
           type: 'shape',
           shape: 'rectangle',
@@ -1750,10 +2034,11 @@ export class TurtleInterpreter {
           direction: this.state.direction,
           color: [...this.state.penColor],
           width: this.state.penWidth,
-          args: [toNum(args[0]), toNum(args[1])],
+          args: [numArg(0), numArg(1)],
         });
         return null;
       case 'ellipse':
+        requireArgs(2);
         this.hooks.onDraw({
           type: 'shape',
           shape: 'ellipse',
@@ -1762,65 +2047,139 @@ export class TurtleInterpreter {
           direction: this.state.direction,
           color: [...this.state.penColor],
           width: this.state.penWidth,
-          args: [toNum(args[0]), toNum(args[1])],
+          args: [numArg(0), numArg(1)],
         });
         return null;
       case 'polygon':
+        requireArgs(2);
         this.hooks.onDraw({
           type: 'shape',
           shape: 'polygon',
           x: this.state.x,
           y: this.state.y,
-          direction: this.state.direction + (args.length >= 3 ? toNum(args[2]) : 0),
+          direction: this.state.direction + (args.length >= 3 ? numArg(2) : 0),
           color: [...this.state.penColor],
           width: this.state.penWidth,
-          args: [
-            toNum(args[0]),
-            toNum(args[1]),
-            args.length >= 4 ? toNum(args[3]) : 1,
-          ],
+          args: [numArg(0), numArg(1), args.length >= 4 ? numArg(3) : 1],
         });
         return null;
       case 'triangle':
+        requireArgs(3);
         this.hooks.onDraw({
           type: 'shape',
           shape: 'triangle',
           x: this.state.x,
           y: this.state.y,
-          direction: this.state.direction + (args.length >= 4 ? toNum(args[3]) : 0),
+          direction: this.state.direction + (args.length >= 4 ? numArg(3) : 0),
           color: [...this.state.penColor],
           width: this.state.penWidth,
-          args: [toNum(args[0]), toNum(args[1]), toNum(args[2])],
+          args: [numArg(0), numArg(1), numArg(2)],
         });
         return null;
+      case 'import': {
+        requireArgs(1);
+        const rawTarget = toStr(args[0]).trim();
+        if (!rawTarget) {
+          throw new RuntimeError(`'import' requires a filename`, node.line, this.activeFile);
+        }
+        if (!this.hooks.resolveImport) {
+          throw new RuntimeError(
+            `Cannot import "${rawTarget}": file import is not available`,
+            node.line,
+            this.activeFile
+          );
+        }
+        const resolved = await this.hooks.resolveImport(rawTarget, this.activeFile);
+        if (!resolved.ok || typeof resolved.code !== 'string') {
+          throw new RuntimeError(
+            resolved.error || `Cannot import "${rawTarget}": file not found`,
+            node.line,
+            this.activeFile
+          );
+        }
+        const displayName = resolved.path || resolved.filename || rawTarget;
+        const canonicalKey = displayName.replace(/\\/g, '/').toLowerCase();
+        // Run-once per execution: skip duplicates and break circular imports (A -> B -> A)
+        if (this.importedFiles.has(canonicalKey)) {
+          return null;
+        }
+        this.importedFiles.add(canonicalKey);
+
+        const parsed = parseTurtleScript(resolved.code, displayName);
+        if (parsed.error || !parsed.ast) {
+          throw new ParseError(parsed.error || 'Syntax error', parsed.errorLine || 1, displayName);
+        }
+
+        const prevFile = this.activeFile;
+        this.activeFile = displayName;
+        this.importDepth++;
+        try {
+          this.hoistFunctions(parsed.ast.children || [], displayName);
+          this.emitInspector();
+          await this.execBlock(parsed.ast.children || []);
+        } catch (err) {
+          if ((err instanceof RuntimeError || err instanceof ParseError) && err.file === undefined) {
+            err.file = this.activeFile;
+          }
+          throw err;
+        } finally {
+          this.activeFile = prevFile;
+          this.importDepth--;
+        }
+        return null;
+      }
     }
 
     // User-defined function via `learn`
     const fn = this.functions.get(rawName);
     if (fn) {
       if (this.scopes.length > 64) {
-        throw new Error('Maximum call depth exceeded');
+        throw new RuntimeError('Maximum call depth exceeded (possible infinite recursion)', node.line, this.activeFile);
+      }
+      if (args.length < fn.params.length) {
+        const plural = fn.params.length === 1 ? 'argument' : 'arguments';
+        throw new RuntimeError(
+          `Function '${fn.displayName}' requires ${fn.params.length} ${plural} (got ${args.length})`,
+          node.line,
+          this.activeFile
+        );
       }
       const localScope = new Map<string, TurtleValue>();
       fn.params.forEach((p, idx) => {
-        localScope.set(p.toLowerCase(), args[idx] ?? 0);
+        localScope.set(p.toLowerCase(), args[idx]);
       });
       this.scopes.push(localScope);
+      const prevFile = this.activeFile;
+      const enteringImported = fn.file !== undefined && fn.file !== this.mainFile;
+      if (fn.file !== undefined) this.activeFile = fn.file;
+      if (enteringImported) this.importDepth++;
       try {
         await this.execBlock(fn.body);
       } catch (sig) {
         if (sig instanceof ControlSignal && sig.kind === 'return') {
           return sig.value;
         }
+        if ((sig instanceof RuntimeError || sig instanceof ParseError) && sig.file === undefined) {
+          sig.file = this.activeFile;
+        }
         throw sig;
       } finally {
+        this.activeFile = prevFile;
+        if (enteringImported) this.importDepth--;
         this.scopes.pop();
         this.emitInspector();
       }
       return null;
     }
 
-    throw new Error(`Unknown command '${node.name}' at line ${node.line}`);
+    const suggestion = findClosestCommand(node.name as string);
+    throw new RuntimeError(
+      suggestion
+        ? `Unknown command '${node.name}' — did you mean '${suggestion}'?`
+        : `Unknown command '${node.name}'`,
+      node.line,
+      this.activeFile
+    );
   }
 }
 
